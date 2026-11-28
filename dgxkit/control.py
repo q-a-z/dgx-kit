@@ -97,8 +97,7 @@ def docker_options(r: Recipe, models_root: str, node_ip: str | None = None) -> d
     out = {"volumes": vols, "environment": {**cache_env, **cluster_env, **(r.env or {})} or None}
     if cluster_env or (r.engine in ("velogb10", "flare") and cluster.is_cluster(r)):
         out["devices"] = RDMA_DEVICES  # pass verbs character devices, not the /dev/infiniband directory
-    if cluster_env:
-        out["cap_add"] = ["IPC_LOCK"]
+        out["cap_add"] = ["IPC_LOCK"]  # Flare's Engram reader needs io_uring on both ranks
     for key in ("mem_limit", "shm_size", "user"):
         if d.get(key):
             out[key] = d[key]
