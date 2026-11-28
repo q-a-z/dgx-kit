@@ -60,7 +60,10 @@ def head_args(r) -> list[str]:
             "--master-addr", c["head_ip"], "--master-port", str(c.get("master_port") or 29501)]
 
 
-def worker_command(head_cmd: list[str], rank: int) -> list[str]:
+def worker_command(head_cmd: list[str], rank: int, extra_args: list[str] | None = None) -> list[str]:
+    if head_cmd and head_cmd[0] == "flare":
+        rendezvous = head_cmd[head_cmd.index("--rendezvous") + 1]
+        return ["flare", "run", "--rank", str(rank), "--rendezvous", rendezvous] + list(extra_args or [])
     cmd = list(head_cmd)
     cmd[cmd.index("--node-rank") + 1] = str(rank)
     return cmd + ["--headless"]
@@ -68,6 +71,8 @@ def worker_command(head_cmd: list[str], rank: int) -> list[str]:
 
 def env(r, node_ip: str) -> dict:
     """What NCCL and vLLM need to find the fabric link, per node."""
+    if getattr(r, "engine", "") == "flare":
+        return {}
     c = r.cluster
     out = {"VLLM_HOST_IP": node_ip, "NCCL_SOCKET_IFNAME": c["interface"], "GLOO_SOCKET_IFNAME": c["interface"]}
     if c.get("hca"):

@@ -54,6 +54,13 @@ def draft_path(r: Recipe, models_root: str) -> str | None:
 
 def mounts(r: Recipe, models_root: str) -> dict:
     """Read-only bind mounts for everything the container reads, at the same paths."""
+    if r.engine == "flare":
+        # Rank one receives its package ranges from rank zero; only rank zero needs the package file.
+        out = {models_root: {"bind": models_root, "mode": "ro"}}
+        package_root = str(Path(weights_path(r, models_root)).parent)
+        if package_root.startswith("/tmp/flare-export-cache"):
+            out["/tmp/flare-export-cache"] = {"bind": "/tmp/flare-export-cache", "mode": "ro"}
+        return out
     dirs = {models_root, weights_path(r, models_root)}
     if draft_path(r, models_root):
         dirs.add(draft_path(r, models_root))
