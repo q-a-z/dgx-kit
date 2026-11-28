@@ -114,3 +114,18 @@ def test_tensorfold_is_an_engine_everywhere_it_needs_to_be():
     assert cmd[cmd.index("--name") + 1] == "t"
     assert cmd[cmd.index("--context") + 1] == "32768"
     assert cmd[cmd.index("--parallel") + 1] == "4"
+
+
+def test_flare_peer_receives_the_trust_flags_it_needs_to_verify_the_core():
+    from dgxkit.cluster import worker_command
+    head = ["flare", "run", "/models/core.safetensors", "--rank", "0", "--rendezvous", "10.0.0.1:29800",
+            "--dangerously-approve-key", "abc123", "--dangerously-accept-publisher", "local-development",
+            "--trust-store", "/tmp/trust.toml", "--publisher-keys", "/keys/dev.json",
+            "--served-model-name", "head-only", "--mtp-draft-tokens", "5"]
+    peer = worker_command(head, 1)
+    assert peer[:6] == ["flare", "run", "--rank", "1", "--rendezvous", "10.0.0.1:29800"]
+    for flag, value in (("--dangerously-approve-key", "abc123"),
+                        ("--dangerously-accept-publisher", "local-development"),
+                        ("--trust-store", "/tmp/trust.toml"), ("--publisher-keys", "/keys/dev.json")):
+        assert peer[peer.index(flag) + 1] == value
+    assert "--served-model-name" not in peer and "--mtp-draft-tokens" not in peer

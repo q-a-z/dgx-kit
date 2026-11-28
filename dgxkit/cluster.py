@@ -63,7 +63,15 @@ def head_args(r) -> list[str]:
 def worker_command(head_cmd: list[str], rank: int, extra_args: list[str] | None = None) -> list[str]:
     if head_cmd and head_cmd[0] == "flare":
         rendezvous = head_cmd[head_cmd.index("--rendezvous") + 1]
-        return ["flare", "run", "--rank", str(rank), "--rendezvous", rendezvous] + list(extra_args or [])
+        # A peer verifies the same core before loading it, so it needs the same
+        # first-use trust flags as rank zero. Other flags are rank-zero only.
+        trust = []
+        for flag in ("--dangerously-approve-key", "--dangerously-accept-publisher",
+                     "--trust-store", "--publisher-keys"):
+            if flag in head_cmd:
+                i = head_cmd.index(flag)
+                trust += [flag, head_cmd[i + 1]]
+        return ["flare", "run", "--rank", str(rank), "--rendezvous", rendezvous] + trust + list(extra_args or [])
     cmd = list(head_cmd)
     cmd[cmd.index("--node-rank") + 1] = str(rank)
     return cmd + ["--headless"]
