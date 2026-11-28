@@ -60,7 +60,7 @@ def head_args(r) -> list[str]:
             "--master-addr", c["head_ip"], "--master-port", str(c.get("master_port") or 29501)]
 
 
-def worker_command(head_cmd: list[str], rank: int, extra_args: list[str] | None = None) -> list[str]:
+def worker_command(head_cmd: list[str], rank: int, extra_args: list[str] | None = None, core_path: str | None = None) -> list[str]:
     if head_cmd and head_cmd[0] == "flare":
         rendezvous = head_cmd[head_cmd.index("--rendezvous") + 1]
         # A peer verifies the same core before loading it, so it needs the same
@@ -71,7 +71,10 @@ def worker_command(head_cmd: list[str], rank: int, extra_args: list[str] | None 
             if flag in head_cmd:
                 i = head_cmd.index(flag)
                 trust += [flag, head_cmd[i + 1]]
-        return ["flare", "run", "--rank", str(rank), "--rendezvous", rendezvous] + trust + list(extra_args or [])
+        # A peer with its own copy of the core loads it directly instead of
+        # receiving 100+ GB over the fabric. Flare verifies it against rank zero.
+        local = [core_path] if core_path else []
+        return ["flare", "run", *local, "--rank", str(rank), "--rendezvous", rendezvous] + trust + list(extra_args or [])
     cmd = list(head_cmd)
     cmd[cmd.index("--node-rank") + 1] = str(rank)
     return cmd + ["--headless"]

@@ -415,7 +415,8 @@ class DockerRunner:
                     )
                     started.append(node)
                 else:
-                    started.append(self._run(client, worker_name, r, cluster.worker_command(cmd, rank),
+                    peer_path = w.get("core_path") if r.engine == "flare" else None
+                    started.append(self._run(client, worker_name, r, cluster.worker_command(cmd, rank, core_path=peer_path),
                                              {"dgxkit.worker": r.name}, models_root, node_ip))
             for old in heads:
                 old.remove()

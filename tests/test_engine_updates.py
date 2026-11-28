@@ -129,3 +129,11 @@ def test_flare_peer_receives_the_trust_flags_it_needs_to_verify_the_core():
                         ("--trust-store", "/tmp/trust.toml"), ("--publisher-keys", "/keys/dev.json")):
         assert peer[peer.index(flag) + 1] == value
     assert "--served-model-name" not in peer and "--mtp-draft-tokens" not in peer
+
+
+def test_flare_peer_can_load_its_own_core_copy():
+    from dgxkit.cluster import worker_command
+    head = ["flare", "run", "/head/core.safetensors", "--rank", "0", "--rendezvous", "10.0.0.1:29800"]
+    peer = worker_command(head, 1, core_path="/peer/core.safetensors")
+    assert peer[2] == "/peer/core.safetensors"
+    assert peer[peer.index("--rank") + 1] == "1"
