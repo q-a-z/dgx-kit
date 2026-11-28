@@ -2,6 +2,16 @@
 
 Newest first. Every commit adds its entry here.
 
+## 0.1.52
+
+### Fixed
+- Flare KV usage now reads free/total KV pages instead of a metric upstream does not export, and prefix-cache hits read the hit and lookup counters. Flare speculative acceptance and accept-length are reported from its draft and verification counters.
+- Managed cluster launches accept Flare on two-node recipes.
+
+### Added
+- TensorFold engine preparation: metrics adapter, launch command, image, discovery and engine selector. No TensorFold model was run or qualified on GB10.
+- Flare metrics and Qwen3.8 Flash Next recipe notes, including the full upstream feature inventory and the runtime image switch to `dgx-kit/flare:hyperflare-v0.3.2-template`.
+
 ## 0.1.51
 
 ### Fixed
