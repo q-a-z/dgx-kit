@@ -1,0 +1,62 @@
+# Mirrors the live recipe on GX10-1 (DGX-Kit state dir), keyed by model name
+# qwen3.8-flash-next-flare. Updated 2026-11-28: image switched from the older
+# flare 0.1.0 external-template build to dgx-kit/flare:hyperflare-v0.3.2-template,
+# and two flags verified against that runtime. Same image ID on both TP2 nodes.
+# Applies on the next start; no GPU launch was performed.
+name: qwen3.8-flash-next-flare
+repo: lflare/Qwen3.8-Flash-Next-NVFP4-MXFP8-CSF-QAD-Abliterated
+engine: flare
+image: dgx-kit/flare:hyperflare-v0.3.2-template
+revision: 8d96cc1d2641b32a680a51a2a9894b45fb2ba30f
+quantization: nvfp4
+draft_method: null
+num_speculative_tokens: 5
+kv_cache_dtype: auto
+max_context: 262144
+min_context: 4096
+min_concurrency: 4
+fill_memory: false
+extra_args:
+- --dangerously-approve-key
+- 51487071b2745e95dfd2073b3183098efa56c7b39b877e34081a67068d20fd41
+- --dangerously-accept-publisher
+- local-development
+- --trust-store
+- /tmp/flare-trust.toml
+- --mtp-draft-tokens
+- '5'
+- --max-concurrency
+- '4'
+- --scheduler-policy
+- balanced
+- --served-model-name
+- qwen3.8-flash-next-flare
+- --publisher-keys
+- /home/flare/.config/flare/development-publisher.json
+- --embedding-table-storage
+- ram
+- --chat-template-file
+- /home/q/models/templates/qwen38-flare-sharp.jinja
+- --mtp-adaptive-verification
+- --kv-cache-limit
+- memory
+speculative_extra: {}
+env: {}
+docker:
+  volumes:
+  - /home/q/models/flare-runtime/development-profile:/home/flare/.config/flare:ro
+cluster:
+  head_ip: 192.168.100.10
+  interface: enp1s0f1np1
+  master_port: 29800
+  workers:
+  - host: q@10.1.0.143
+    ip: 192.168.100.11
+title: Flare - Qwen3.8 Flash Next abl
+notes: Prepared TP2 package gb10-tp2-202611101244. Context 262144, concurrency 4,
+  MTP 5. New upstream flags --mtp-adaptive-verification and --kv-cache-limit memory
+  verified in the v0.3.2 runtime; not launched after the edit.
+path: /home/q/models/.nfs-gx10-2/flare-runtime-migrated/packages/models/qwen38-csf-overlay/gb10-tp2-202611101244/model.safetensors
+publish: true
+weights_bytes: 104438202504
+config: null

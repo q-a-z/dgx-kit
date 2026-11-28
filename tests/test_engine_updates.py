@@ -22,7 +22,9 @@ flare_draft_request_rounds_total DRAFTS
 flare_verification_draft_tokens_total VERIFIED
 flare_verification_request_rounds_total ROUNDS
 flare_requests_completed_total 12
-flare_cache_reused_tokens_total 2279
+flare_cache_reused_tokens_total REUSED
+flare_cache_lookups_total LOOKUPS
+flare_cache_hits_total HITS
 flare_active_requests 2
 flare_pending_requests 1
 flare_free_kv_pages 8098
@@ -33,9 +35,10 @@ flare_first_response_samples 4
 """
 
 
-def fill(text, gen=18583, acc=11266, drafts=5271, verified=18785, rounds=7305):
+def fill(text, gen=18583, acc=11266, drafts=5271, verified=18785, rounds=7305, reused=2279, hits=7, lookups=15):
     return (text.replace("GEN", str(gen)).replace("ACC", str(acc)).replace("DRAFTS", str(drafts))
-            .replace("VERIFIED", str(verified)).replace("ROUNDS", str(rounds)))
+            .replace("VERIFIED", str(verified)).replace("ROUNDS", str(rounds))
+            .replace("REUSED", str(reused)).replace("HITS", str(hits)).replace("LOOKUPS", str(lookups)))
 
 
 def test_flare_kv_used_comes_from_the_page_pools():
@@ -52,6 +55,15 @@ def test_flare_maps_speculative_counters():
     assert out["spec_accepted_total"] == 12266
     assert out["draft_acceptance"] == pytest.approx(1000 / 1000)  # accepted over drafted
     assert out["draft_accept_len"] == pytest.approx(1000 / 100)    # accepted over draft rounds
+
+
+def test_flare_maps_prefill_prefix_cache_hits():
+    """The dashboard's Prefix cache hits tile reads prefix_hit_rate; Flare exports hit/miss counters."""
+    a = FlareAdapter("http://x")
+    a.compute(P.parse(fill(FLARE)), now=0.0)
+    out = a.compute(P.parse(fill(FLARE, reused=2479, hits=9, lookups=17)), now=2.0)
+    assert out["prefix_hit_rate"] == pytest.approx(2 / 2)  # two new hits, two new lookups
+    assert out["prefix_queries"] == 2
 
 
 TENSORFOLD = """

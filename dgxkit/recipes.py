@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import hashlib
 import json
 from dataclasses import asdict, dataclass, field
 
@@ -18,7 +19,7 @@ WEIGHT_SUFFIXES = (".safetensors", ".bin", ".gguf")
 class Recipe:
     name: str
     repo: str
-    engine: str = "vllm"            # vllm | flare | velogb10 | sglang | llamacpp | atlas | trtllm
+    engine: str = "vllm"            # vllm | flare | velogb10 | tensorfold | sglang | llamacpp | atlas | trtllm
     image: str | None = None        # set by the image manager
     revision: str | None = None
     quantization: str | None = None  # nvfp4 | fp8 | gguf | None
@@ -47,6 +48,24 @@ class Recipe:
     weights_bytes: int = 0
     draft_weights_bytes: int = 0
     config: dict = field(default_factory=dict)
+    kv_cache_profile: dict = field(default_factory=dict)
+
+    def cache_layout_key(self, context: int | None, tp: int) -> str:
+        """Bind a block layout to the model, engine settings, TP and full request length."""
+        settings = [self.repo, self.revision, self.path, self.config, self.engine, self.image,
+                    self.quantization, self.kv_cache_dtype, self.draft_repo, self.draft_path,
+                    self.draft_method, self.num_speculative_tokens, self.speculative_extra,
+                    self.extra_args, self.env, context, tp]
+        return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
+
+    def fixed_cache_layout(self, context: int | None, tp: int) -> tuple[int, int] | None:
+        profile = self.kv_cache_profile
+        if not isinstance(profile, dict) or not profile or profile.get("layout_key") != self.cache_layout_key(context, tp):
+            return None
+        block, request = profile.get("bytes_per_block"), profile.get("blocks_per_request")
+        if type(block) is int and block > 0 and type(request) is int and request > 0:
+            return block, request
+        return None
 
     def to_dict(self) -> dict:
         return asdict(self)

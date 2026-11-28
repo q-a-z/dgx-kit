@@ -12,7 +12,8 @@ import shlex
 
 from .control import LABEL
 
-DEFAULT_PORTS = {"vllm": 8000, "sglang": 30000, "llamacpp": 8080, "atlas": 8888, "trtllm": 8000, "velogb10": 8000}
+DEFAULT_PORTS = {"vllm": 8000, "sglang": 30000, "llamacpp": 8080, "atlas": 8888, "trtllm": 8000, "velogb10": 8000,
+                 "tensorfold": 8080, "flare": 8000}
 
 
 def _opt(args: list[str], *names: str) -> str | None:
@@ -40,6 +41,8 @@ def _engine(args: list[str], image: str) -> str | None:
         return "atlas"
     if "trtllm-serve" in joined or ("tensorrt-llm" in image and "serve" in args):
         return "trtllm"
+    if any(a.rsplit("/", 1)[-1] in ("tensorfold", "tensorfold-native") for a in args[:1]) or "tensorfold" in image:
+        return "tensorfold"
     if "vllm" in joined or "vllm" in image:
         if "serve" in args or "vllm.entrypoints" in joined:
             return "vllm"
@@ -89,6 +92,11 @@ def parse(args: list[str], image: str = "") -> dict | None:
         if not model and "serve" in args:
             i = args.index("serve")
             model = args[i + 1] if i + 1 < len(args) and not args[i + 1].startswith("-") else None
+    elif engine == "tensorfold":
+        model = _opt(args, "--model")
+        if not model and "serve" in args:
+            i = args.index("serve")
+            model = args[i + 1] if i + 1 < len(args) and not args[i + 1].startswith("-") else None
     else:
         model = _opt(args, "-m", "--model")
     port = _opt(args, "--port")
@@ -96,7 +104,7 @@ def parse(args: list[str], image: str = "") -> dict | None:
         "engine": engine,
         "port": int(port) if port and port.isdigit() else DEFAULT_PORTS[engine],
         "model": model,
-        "served_name": _opt(args, "--served-model-name", "--alias", "--model-name"),
+        "served_name": _opt(args, "--served-model-name", "--alias", "--model-name", "--name"),
         "draft": _draft(engine, args),
     }
 

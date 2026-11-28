@@ -88,7 +88,7 @@ def docker_options(r: Recipe, models_root: str, node_ip: str | None = None) -> d
     if r.engine == "velogb10" and cluster.is_cluster(r):
         vols["/home/q/.cache/gb10_tp"] = {"bind": "/root/.cache/gb10_tp", "mode": "rw"}
     out = {"volumes": vols, "environment": {**cache_env, **cluster_env, **(r.env or {})} or None}
-    if cluster_env or (r.engine == "velogb10" and cluster.is_cluster(r)):
+    if cluster_env or (r.engine in ("velogb10", "flare") and cluster.is_cluster(r)):
         out["devices"] = RDMA_DEVICES  # pass verbs character devices, not the /dev/infiniband directory
     if cluster_env:
         out["cap_add"] = ["IPC_LOCK"]
@@ -123,8 +123,8 @@ def extra_tokens(lines: list[str]) -> list[str]:
 def engine_command(r: Recipe, p: Plan, port: int, models_root: str) -> list[str]:
     path = weights_path(r, models_root)
     draft = draft_path(r, models_root)
-    if cluster.is_cluster(r) and r.engine not in ("vllm", "velogb10"):
-        raise ValueError("managed cluster launches require vLLM or veloGB10")
+    if cluster.is_cluster(r) and r.engine not in ("vllm", "velogb10", "flare"):
+        raise ValueError("managed cluster launches require vLLM, veloGB10 or Flare")
     if r.engine == "velogb10":
         if r.kv_cache_bytes is not None or r.fill_memory:
             raise ValueError("veloGB10 allocates KV per lane; use context and concurrency instead of a fixed KV pool or fill_memory")
@@ -162,6 +162,13 @@ def engine_command(r: Recipe, p: Plan, port: int, models_root: str) -> list[str]
         elif r.draft_method not in (None, "mtp"):
             raise ValueError("veloGB10 requires a draft model for dflash/dflash2")
         cmd += ["--mtp", "auto" if r.draft_method else "off"]
+    elif r.engine == "flare":
+        if not cluster.is_cluster(r):
+            raise ValueError("Flare serving requires a cluster recipe")
+        c = r.cluster
+        rendezvous = f"{c['head_ip']}:{c.get('master_port') or 29800}"
+        cmd = ["flare", "run", path, "--rank", "0", "--rendezvous", rendezvous,
+               "--host", "0.0.0.0", "--port", str(port)]
     elif r.engine == "vllm":
         cmd = ["vllm", "serve", path, "--served-model-name", r.name,
                "--host", "0.0.0.0", "--port", str(port),
@@ -231,6 +238,12 @@ def engine_command(r: Recipe, p: Plan, port: int, models_root: str) -> list[str]
         util = r.gpu_memory_utilization or p.gpu_fraction
         if util:  # a share of what is free after the weights load, not of all memory (unlike vLLM)
             cmd += ["--kv_cache_free_gpu_memory_fraction", str(util)]
+    elif r.engine == "tensorfold":
+        cmd = ["tensorfold", "serve", path, "--host", "0.0.0.0", "--port", str(port),
+               "--name", r.name, "--context", str(p.context_tokens),
+               "--parallel", str(max(1, int(p.concurrency)))]
+        if draft:
+            cmd += ["--drafter", draft]
     else:
         raise ValueError(f"unknown engine {r.engine}")
     return cmd + extra_tokens(r.extra_args)

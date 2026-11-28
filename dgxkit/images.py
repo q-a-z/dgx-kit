@@ -27,8 +27,11 @@ DEFAULTS = {
     "atlas": os.environ.get("DGXKIT_IMAGE_ATLAS", "avarok/atlas-gb10:latest"),
     # NVIDIA's TensorRT-LLM release container (arm64, with Blackwell kernels); serves with `trtllm-serve`.
     "trtllm": os.environ.get("DGXKIT_IMAGE_TRTLLM", "nvcr.io/nvidia/tensorrt-llm/release:1.2.1"),
-    "velogb10": os.environ.get("DGXKIT_IMAGE_VELOGB10", "dgx-kit/velogb10:0.8.0"),
+    # Flare's runtime image contains only the native Rust server. A prepared package is required.
     "flare": os.environ.get("DGXKIT_IMAGE_FLARE", "dgx-kit/flare:latest"),
+    "velogb10": os.environ.get("DGXKIT_IMAGE_VELOGB10", "dgx-kit/velogb10:0.8.0"),
+    # TensorFold publishes one signed image tag per stable release, for amd64 and arm64 (docs/evaluating.md).
+    "tensorfold": os.environ.get("DGXKIT_IMAGE_TENSORFOLD", "ghcr.io/ashhart/tensorfold:v1.3.7"),
     "litellm": os.environ.get("DGXKIT_IMAGE_LITELLM", "ghcr.io/berriai/litellm:main-stable"),
 }
 CATALOG = DEFAULTS  # kept for callers that only need the default names
@@ -67,12 +70,12 @@ BUILDS: dict[str, dict] = {
     # Lev and Bekko (dgxkit/lev.py, dgxkit/bekko.py) share one image: the extras they need on top of the same vLLM image.
     "decision-gb10": {"engine": "decision", "dir": "decision", "tag": "dgx-kit/decision:gb10", "args": {"BASE": DEFAULTS["vllm"], "REV": _revision("decision")},
                       "about": "Lev and Bekko, decision model servers, for the GB10"},
-    "vllm-0.33-gb10": {"engine": "vllm", "dir": "vllm", "tag": "dgx-kit/vllm:0.33-gb10",
-                       "args": {"BASE": os.environ.get("DGXKIT_VLLM_033_BASE", "vllm/vllm-openai:latest-aarch64"), "SERIES": "0.33", "FLASHINFER": FLASHINFER_033},
-                       "about": "vLLM 0.33 with common GB10 patches and FlashInfer " + FLASHINFER_033},
     "deberta-gb10": {"engine": "deberta", "dir": "deberta", "tag": "dgx-kit/deberta:gb10",
                      "args": {"BASE": "dgx-kit/vllm:nightly-gb10", "REV": _revision("deberta")},
                      "about": "Protect AI DeBERTa prompt-injection classifier"},
+    "vllm-0.33-gb10": {"engine": "vllm", "dir": "vllm", "tag": "dgx-kit/vllm:0.33-gb10",
+                       "args": {"BASE": os.environ.get("DGXKIT_VLLM_033_BASE", "vllm/vllm-openai:latest-aarch64"), "SERIES": "0.33", "FLASHINFER": FLASHINFER_033},
+                       "about": "vLLM 0.33 with the GB10 patches, DFlash prefix-cache fix and FlashInfer " + FLASHINFER_033},
     "velogb10-0.8.0": {"engine": "velogb10", "dir": "velogb10", "tag": "dgx-kit/velogb10:0.8.0",
                        "args": {"VERSION": "v0.8.0"},
                        "about": "veloGB10 v0.8.0 release binary with embedded kernels (ARM64 GB10)"},
@@ -94,7 +97,7 @@ def patches_for(build: dict) -> list[str]:
         return []
     root = BUILD_DIR / "vllm" / "patches"
     names: list[str] = []
-    for sub in ("common", build["args"].get("SERIES", "")):
+    for sub in (build["args"].get("BASE_PATCHES", "common"), build["args"].get("SERIES", "")):
         if sub:
             names += sorted(f"{sub}/{p.name}" for p in (root / sub).glob("*.patch"))
     return names
