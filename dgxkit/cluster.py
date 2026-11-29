@@ -178,6 +178,104 @@ def run(host: str | None, script: str, timeout: int = 20) -> tuple[int, str]:
         return 255, str(e)
 
 
+ROCE_LIST = """\
+for d in /sys/class/infiniband/*; do
+  n=$(basename $d); s=$(cat $d/ports/1/state 2>/dev/null)
+  printf 'roce_dev=%s|%s' "$n" "$s"
+  for i in 0 1 2 3; do
+    printf '|%s|%s' "$(cat $d/ports/1/gid_attrs/types/$i 2>/dev/null)" \
+                     "$(cat $d/ports/1/gids/$i 2>/dev/null)"
+  done
+  echo
+done"""
+
+PREFERRED_GID_INDEX = 3  # Flare tries 3 first, then the lowest index that holds a RoCEv2 IPv4 GID
+
+
+def roce_rails(devices: list[tuple[str, str, list[tuple[str, str]]]]) -> list[dict]:
+    """The rails Flare will open, in the order it opens them.
+
+    A rail is a device whose port 1 is ACTIVE and that holds a RoCEv2 IPv4 GID. Flare sorts
+    devices by name and pairs rail h with rail h, so this keeps the same order.
+    """
+    def ipv4_at(gids, index):
+        if index >= len(gids):
+            return None
+        kind, gid = gids[index]
+        if kind != "RoCE v2" or "ffff:" not in gid:
+            return None
+        try:  # an IPv4-mapped GID ends in the four address bytes
+            octets = bytes.fromhex(gid.replace(":", "")[-8:])
+        except ValueError:
+            return None
+        return ".".join(str(b) for b in octets)
+
+    usable = [(name, state, gids) for name, state, gids in devices if "ACTIVE" in state]
+    usable.sort(key=lambda d: d[0])
+    index = next((i for i in (PREFERRED_GID_INDEX, *range(4))
+                  if any(ipv4_at(g, i) for _, _, g in usable)), None)
+    if index is None:
+        return []
+    return [{"device": name, "ipv4": ipv4_at(gids, index), "gid_index": index}
+            for name, _, gids in usable if ipv4_at(gids, index)]
+
+
+def parse_roce(output: str) -> list[tuple[str, str, list[tuple[str, str]]]]:
+    """Devices from ROCE_LIST output: name, port state, and (kind, gid) by index."""
+    devices = []
+    for line in output.splitlines():
+        if not line.startswith("roce_dev="):
+            continue
+        parts = line.split("|")
+        name, state = parts[0][len("roce_dev="):], parts[1]
+        gids = [(parts[i], parts[i + 1]) for i in range(2, len(parts) - 1, 2)]
+        devices.append((name, state, gids))
+    return devices
+
+
+def roce_checks(head_devices, peer_devices, *, required_rails: int) -> list["Check"]:
+    """Every rank must offer the core's rail count, and rail h must share a subnet across ranks."""
+    out = []
+    for label, devices in (("this node", head_devices), ("peer", peer_devices)):
+        rails = roce_rails(devices)
+        found = len(rails)
+        detail = (f"{found} active ({', '.join(r['device'] + ' ' + str(r['ipv4']) for r in rails)})"
+                  if rails else "no ACTIVE device with a RoCEv2 IPv4 GID")
+        out.append(Check(f"{label}: RoCE rails", found >= required_rails,
+                         f"{detail}; the core needs {required_rails}",
+                         "bring the fabric ports back up (netplan apply) so every rail the core was "
+                         "built with is ACTIVE and holds a RoCEv2 IPv4 GID"))
+    head, peer = roce_rails(head_devices), roce_rails(peer_devices)
+    if len(head) >= required_rails and len(peer) >= required_rails:
+        missing = [f"rail {h}: {head[h]['ipv4']} vs {peer[h]['ipv4']}"
+                   for h in range(required_rails)
+                   if not _same_subnet(head[h]["ipv4"], peer[h]["ipv4"])]
+        out.append(Check("RoCE rails pair across ranks", not missing,
+                         "; ".join(missing) if missing else
+                         ", ".join(f"rail {h} {head[h]['ipv4']}<->{peer[h]['ipv4']}"
+                                   for h in range(required_rails)),
+                         "a rail pairs rank zero's device h with the peer's device h: give both hosts "
+                         "the same fabric subnet per rail, or re-export the core for the new topology"))
+    return out
+
+
+def _same_subnet(a: str, b: str) -> bool:
+    try:
+        return ipaddress.ip_address(a) in ipaddress.ip_network(f"{b}/24", strict=False)
+    except ValueError:
+        return False
+
+
+def flare_rails(r) -> int:
+    """Rails the prepared core expects.
+
+    A core records the RoCE shape it was built with. Until dgx-kit reads it from the core metadata,
+    a recipe may state it as cluster.rails; otherwise every active device the node offers is
+    assumed to be one the core wants.
+    """
+    return int((r.cluster or {}).get("rails") or 2)
+
+
 def probe(host: str | None, r, models_root: str, run=run) -> dict[str, str]:
     """Facts about one node, in one SSH round trip."""
     c, local = r.cluster, host is None
@@ -270,6 +368,7 @@ def check(r, models_root: str, run=run, ping=reachable, which=shutil.which, *, r
         # Python KeyError.
         nodes.append((w.get("host") or "worker", w.get("host"), worker_ip(w)))
     head_image_id = ""
+    rails_by_label: dict[str, list] = {}
     for label, host, ip in nodes:
         if host is not None:
             rc, _ = run(host, "true")
@@ -302,6 +401,14 @@ def check(r, models_root: str, run=run, ping=reachable, which=shutil.which, *, r
             ok = (host is None or f.get("ib") == "yes") and "ACTIVE" in (f.get("hca") or "")
             out.append(Check(f"{label}: RDMA {c['hca']}", ok, f"/dev/infiniband={f.get('ib')} port={f.get('hca') or '?'}",
                              "NCCL falls back to TCP sockets, far slower; check `rdma link` and the hca name", hard=False))
+        if r.engine == "flare":
+            # Flare discovers its rails from sysfs at startup. A network restart that leaves a port
+            # down, or moves a fabric subnet, otherwise surfaces only after the core transfer.
+            rc, listing = run(host, ROCE_LIST, timeout=30)
+            rails_by_label[label] = parse_roce(listing) if rc == 0 else []
+            if rc != 0:
+                out.append(Check(f"{label}: RoCE inventory", False, listing or f"exit {rc}",
+                                 "the node must expose /sys/class/infiniband"))
         if host is not None:
             checks = [("docker", "Docker works", "give the SSH user access to Docker"),
                       ("image", f"image {r.image}", "pull or load the same image on that node")]
@@ -321,6 +428,11 @@ def check(r, models_root: str, run=run, ping=reachable, which=shutil.which, *, r
                                  "free memory on this node or reduce the model's context or KV cache"))
             if ip:
                 out.append(Check(f"{label}: fabric reachable from here", ping(ip), ip, f"{ip} didn't answer on port 22 over the fabric link"))
+    if r.engine == "flare" and rails_by_label.get("this node") is not None:
+        peer_label = next((l for l, h, _ in nodes if h is not None), None)
+        out.extend(roce_checks(rails_by_label.get("this node") or [],
+                               rails_by_label.get(peer_label) or [] if peer_label else [],
+                               required_rails=flare_rails(r)))
     return out
 
 
