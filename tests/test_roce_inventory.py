@@ -13,6 +13,7 @@ These checks turn that into a sentence before anything is transferred.
 import pytest
 
 from dgxkit import cluster
+from dgxkit.recipes import Recipe
 
 
 def device(name, state, gids):
@@ -90,3 +91,21 @@ def test_rail_order_is_stable_so_the_same_index_pairs_across_ranks():
     assert [r["device"] for r in cluster.roce_rails(shuffled)] == ["roceP2p1s0f1", "rocep1s0f1"]
     # Sorting is by byte value, so an uppercase device name leads: state the rule once here.
     assert sorted(["rocep1s0f1", "roceP2p1s0f1"]) == ["roceP2p1s0f1", "rocep1s0f1"]
+
+
+def test_flare_mounts_the_directory_that_actually_holds_the_core():
+    """flare run reads the core file, so the container must see the path the recipe names.
+
+    A core normally lives under ~/.cache/flare/cores, which is outside models_root; a symlink
+    there does not help because the link target is not mounted. Mounting models_root alone made
+    `flare run` fail with "cannot access core ...: No such file or directory".
+    """
+    from dgxkit.control import mounts
+    recipe = Recipe(name="m", repo="org/M", engine="flare",
+                    path="/home/q/.cache/flare/cores/models/m/gb10-tp2-202611290820/model.safetensors",
+                    cluster={"workers": [], "head_ip": "10.0.0.1"})
+    out = mounts(recipe, "/home/q/models")
+    core_path = recipe.path
+    assert any(core_path == target or core_path.startswith(target.rstrip("/") + "/")
+               for target in out), f"nothing in {sorted(out)} covers {core_path}"
+    assert all(v["mode"] == "ro" for v in out.values())
