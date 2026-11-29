@@ -57,9 +57,13 @@ def mounts(r: Recipe, models_root: str) -> dict:
     if r.engine == "flare":
         # Rank one receives its package ranges from rank zero; only rank zero needs the package file.
         out = {models_root: {"bind": models_root, "mode": "ro"}}
+        # A prepared core usually lives under the Flare cache, outside the models folder. Mount the
+        # folder holding it at that same path so the engine can open the file the recipe names: a
+        # symlink under models_root does not help, its target is not mounted.
         package_root = str(Path(weights_path(r, models_root)).parent)
-        if package_root.startswith("/tmp/flare-export-cache"):
-            out["/tmp/flare-export-cache"] = {"bind": "/tmp/flare-export-cache", "mode": "ro"}
+        for extra in (package_root, "/tmp/flare-export-cache"):
+            if extra and (extra != "/tmp/flare-export-cache" or Path(extra).is_dir() or extra == package_root):
+                out[extra] = {"bind": extra, "mode": "ro"}
         return out
     dirs = {models_root, weights_path(r, models_root)}
     if draft_path(r, models_root):
