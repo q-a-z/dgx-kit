@@ -101,11 +101,34 @@ def test_flare_mounts_the_directory_that_actually_holds_the_core():
     `flare run` fail with "cannot access core ...: No such file or directory".
     """
     from dgxkit.control import mounts
+    import pathlib, tempfile
     recipe = Recipe(name="m", repo="org/M", engine="flare",
-                    path="/home/q/.cache/flare/cores/models/m/gb10-tp2-202611290820/model.safetensors",
                     cluster={"workers": [], "head_ip": "10.0.0.1"})
-    out = mounts(recipe, "/home/q/models")
-    core_path = recipe.path
-    assert any(core_path == target or core_path.startswith(target.rstrip("/") + "/")
-               for target in out), f"nothing in {sorted(out)} covers {core_path}"
-    assert all(v["mode"] == "ro" for v in out.values())
+    with tempfile.TemporaryDirectory() as tmp:  # mounts() adds a folder only for a real core file
+        core = pathlib.Path(tmp) / "gb10-tp2-202611290820" / "model.safetensors"
+        core.parent.mkdir(parents=True)
+        core.write_bytes(b"x")
+        recipe.path = str(core)
+        out = mounts(recipe, "/home/q/models")
+        assert any(str(core).startswith(target.rstrip("/") + "/") for target in out), \
+            f"nothing in {sorted(out)} covers {core}"
+        assert all(v["mode"] == "ro" for v in out.values())
+
+
+def test_flare_peer_mounts_its_own_core_not_only_the_head_path():
+    """A peer's core lives at a path of its own (its NFS mount); the head's path is not there.
+
+    Rank one is given core_path, and on gx10-1 that path is the same core seen through
+    /home/q/models/.nfs-gx10-2. Mounting only the head's path left the peer without its file, and
+    flare failed with "Is a directory (os error 21)" before it could skip the transfer.
+    """
+    from dgxkit.control import mounts
+    head_core = "/home/q/models/cores/models/m/gb10-tp2-202611290820/model.safetensors"
+    peer_core = "/home/q/models/.nfs-gx10-2/cores/models/m/gb10-tp2-202611290820/model.safetensors"
+    recipe = Recipe(name="m", repo="org/M", engine="flare", path=head_core,
+                    cluster={"workers": [{"host": "q@peer", "ip": "10.0.0.2",
+                                          "core_path": peer_core}],
+                             "head_ip": "10.0.0.1"})
+    out = mounts(recipe, "/home/q/models", core_path=peer_core)
+    assert any(peer_core.startswith(target.rstrip("/") + "/") for target in out), \
+        f"nothing in {sorted(out)} covers the peer core {peer_core}"

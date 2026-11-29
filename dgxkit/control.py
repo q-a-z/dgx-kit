@@ -52,18 +52,27 @@ def draft_path(r: Recipe, models_root: str) -> str | None:
     return model_dir(models_root, r.draft_repo) if r.draft_repo else None
 
 
-def mounts(r: Recipe, models_root: str) -> dict:
-    """Read-only bind mounts for everything the container reads, at the same paths."""
+def mounts(r: Recipe, models_root: str, core_path: str | None = None) -> dict:
+    """Read-only bind mounts for everything the container reads, at the same paths.
+
+    core_path is the core this container will open: a peer's own path may differ from the head's
+    (on the second Spark the same core is seen through its NFS mount), and the file must be mounted
+    where that container looks for it.
+    """
     if r.engine == "flare":
         # Rank one receives its package ranges from rank zero; only rank zero needs the package file.
         out = {models_root: {"bind": models_root, "mode": "ro"}}
         # A prepared core usually lives under the Flare cache, outside the models folder. Mount the
         # folder holding it at that same path so the engine can open the file the recipe names: a
         # symlink under models_root does not help, its target is not mounted.
-        package_root = str(Path(weights_path(r, models_root)).parent)
-        for extra in (package_root, "/tmp/flare-export-cache"):
-            if extra and (extra != "/tmp/flare-export-cache" or Path(extra).is_dir() or extra == package_root):
-                out[extra] = {"bind": extra, "mode": "ro"}
+        for source in (core_path, weights_path(r, models_root)):
+            if not source:
+                continue
+            folder = str(Path(source).parent)
+            if Path(source).is_file() and folder not in out:
+                out[folder] = {"bind": folder, "mode": "ro"}
+        if Path("/tmp/flare-export-cache").is_dir():
+            out["/tmp/flare-export-cache"] = {"bind": "/tmp/flare-export-cache", "mode": "ro"}
         return out
     dirs = {models_root, weights_path(r, models_root)}
     if draft_path(r, models_root):
@@ -88,10 +97,10 @@ def jit_caches(engine: str) -> tuple[dict, dict]:
     return vols, {"MAX_JOBS": "2", "NVCC_THREADS": "1"}
 
 
-def docker_options(r: Recipe, models_root: str, node_ip: str | None = None) -> dict:
+def docker_options(r: Recipe, models_root: str, node_ip: str | None = None, core_path: str | None = None) -> dict:
     """Volumes, environment and container limits, including what an imported llmctl .conf asked for."""
     d = r.docker or {}
-    vols = mounts(r, models_root)
+    vols = mounts(r, models_root, core_path)
     cache_vols, cache_env = jit_caches(r.engine)
     vols.update(cache_vols)
     vols.update(recipe_volumes(r))
@@ -367,7 +376,8 @@ class DockerRunner:
         except docker.errors.DockerException as e:  # otherwise the API reports any Docker error as "Docker isn't reachable"
             raise ValueError(f"can't reach Docker on {host}: {e}") from e
 
-    def _run(self, client, name: str, r: Recipe, cmd: list[str], labels: dict, models_root: str, node_ip: str | None = None):
+    def _run(self, client, name: str, r: Recipe, cmd: list[str], labels: dict, models_root: str, node_ip: str | None = None,
+             core_path: str | None = None):
         from docker.types import DeviceRequest, Ulimit
         # Images ship their own entrypoints (vllm-openai runs `vllm serve`, llama.cpp runs the
         # server); the command's first word replaces it so every engine starts the same way.
@@ -375,7 +385,7 @@ class DockerRunner:
             r.image, cmd[1:], entrypoint=[cmd[0]], name=name, detach=True, labels=labels,
             network_mode="host", ipc_mode="host", ulimits=[Ulimit(name="memlock", soft=-1, hard=-1)],
             device_requests=[DeviceRequest(count=-1, capabilities=[["gpu"]])],
-            **docker_options(r, models_root, node_ip),
+            **docker_options(r, models_root, node_ip, core_path),
         )
 
     def start(self, r: Recipe, cmd: list[str], port: int, models_root: str, meta: dict | None = None):
@@ -422,7 +432,7 @@ class DockerRunner:
                 else:
                     peer_path = w.get("core_path") if r.engine == "flare" else None
                     started.append(self._run(client, worker_name, r, cluster.worker_command(cmd, rank, core_path=peer_path),
-                                             {"dgxkit.worker": r.name}, models_root, node_ip))
+                                             {"dgxkit.worker": r.name}, models_root, node_ip, core_path=peer_path))
             for old in heads:
                 old.remove()
             # meta (planned context and KV pool) lets a restarted dashboard pick running models back up.
