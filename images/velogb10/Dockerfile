@@ -1,7 +1,7 @@
 ARG BASE=nvidia/cuda:13.0.2-runtime-ubuntu24.04
 FROM ${BASE}
-ARG VERSION=v0.8.0
-ARG SHA256=5580bae0a9dbdc138a5f60e02aed18fa734a92c905ea074f55d7b331d17f48a8
+ARG VERSION=v0.8.1
+ARG SHA256=109a53c41e0d79e0b740bf0bb4efee074026275750fc9ba7c4f373c8c92d635b
 RUN test "$(uname -m)" = aarch64 \
     && apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl libibverbs1 ibverbs-providers librdmacm1 libgomp1 libssl3t64 \

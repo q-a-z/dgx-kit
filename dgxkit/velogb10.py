@@ -41,7 +41,8 @@ PRESETS = {
         "max_context": 262144,
         "draft_method": "mtp",
         "quantization": "exl3",
-        "notes": "EXL3 3.05 bpw; baked ablation; full 256K context; MTP enabled. Single-node veloGB10 v0.8.0; GX10-2 load validation pending.",
+        "extra_args": ["--gpu-wait hybrid", "--proxy-owed-wait wfet"],
+        "notes": "EXL3 3.05 bpw; baked ablation; full 256K context; MTP enabled. veloGB10 v0.8.1 TP2 over GX10 Fabric; EXL3 host_wait and WFET proxy parking enabled.",
     },
 }
 
@@ -57,7 +58,7 @@ def prepare(name: str, token: str | None = None) -> Recipe:
     r.kv_cache_dtype = "q8" if r.quantization == "exl3" else "auto"
     r.min_concurrency = 4.0
     r.publish = False
-    r.notes = settings.get("notes") or "Single-node veloGB10 v0.8.0 candidate; hardware validation pending. Separate engine-specific weights; no LoRA."
+    r.notes = settings.get("notes") or "Single-node veloGB10 v0.8.1 candidate; hardware validation pending. Separate engine-specific weights; no LoRA."
     return r
 
 

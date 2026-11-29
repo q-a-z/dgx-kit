@@ -29,7 +29,7 @@ DEFAULTS = {
     "trtllm": os.environ.get("DGXKIT_IMAGE_TRTLLM", "nvcr.io/nvidia/tensorrt-llm/release:1.2.1"),
     # Flare's runtime image contains only the native Rust server. A prepared package is required.
     "flare": os.environ.get("DGXKIT_IMAGE_FLARE", "dgx-kit/flare:latest"),
-    "velogb10": os.environ.get("DGXKIT_IMAGE_VELOGB10", "dgx-kit/velogb10:0.8.0"),
+    "velogb10": os.environ.get("DGXKIT_IMAGE_VELOGB10", "dgx-kit/velogb10:0.8.1"),
     # TensorFold publishes one signed image tag per stable release, for amd64 and arm64 (docs/evaluating.md).
     "tensorfold": os.environ.get("DGXKIT_IMAGE_TENSORFOLD", "ghcr.io/ashhart/tensorfold:v1.3.7"),
     "litellm": os.environ.get("DGXKIT_IMAGE_LITELLM", "ghcr.io/berriai/litellm:main-stable"),
@@ -76,9 +76,9 @@ BUILDS: dict[str, dict] = {
     "vllm-0.33-gb10": {"engine": "vllm", "dir": "vllm", "tag": "dgx-kit/vllm:0.33-gb10",
                        "args": {"BASE": os.environ.get("DGXKIT_VLLM_033_BASE", "vllm/vllm-openai:latest-aarch64"), "SERIES": "0.33", "FLASHINFER": FLASHINFER_033},
                        "about": "vLLM 0.33 with the GB10 patches, DFlash prefix-cache fix and FlashInfer " + FLASHINFER_033},
-    "velogb10-0.8.0": {"engine": "velogb10", "dir": "velogb10", "tag": "dgx-kit/velogb10:0.8.0",
-                       "args": {"VERSION": "v0.8.0"},
-                       "about": "veloGB10 v0.8.0 release binary with embedded kernels (ARM64 GB10)"},
+    "velogb10-0.8.1": {"engine": "velogb10", "dir": "velogb10", "tag": "dgx-kit/velogb10:0.8.1",
+                       "args": {"VERSION": "v0.8.1"},
+                       "about": "veloGB10 v0.8.1 release binary with embedded kernels (ARM64 GB10)"},
 }
 
 

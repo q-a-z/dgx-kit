@@ -405,6 +405,7 @@ class DockerRunner:
                     rdma_dev = (r.cluster or {}).get("rdma_dev")
                     if rdma_dev:
                         node_cmd += ["--rdma-dev", str(rdma_dev)]
+                    node_cmd += extra_tokens(r.extra_args)  # scheduling flags must match the head on every rank
                     node = client.containers.run(
                         r.image, node_cmd[1:], entrypoint=[node_cmd[0]], name=worker_name, detach=True,
                         labels={"dgxkit.worker": r.name, "dgxkit.engine": "velogb10-node"},
