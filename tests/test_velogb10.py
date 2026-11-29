@@ -1,3 +1,4 @@
+# Not proven here: no GB10 GPU, no veloGB10 server, no image build and no cluster launch; the checks read Dockerfile text, image catalog entries, preset metadata and built command lines only.
 import asyncio
 
 import httpx
@@ -170,8 +171,46 @@ def test_discovery_recognizes_servers_but_not_peer_supervisors():
 
 def test_image_is_a_pinned_local_build():
     manager = ImageManager(catalog={"velogb10": DEFAULTS["velogb10"]})
-    assert manager.build_for("dgx-kit/velogb10:0.8.0") == "velogb10-0.8.0"
-    assert BUILDS["velogb10-0.8.0"]["args"] == {"VERSION": "v0.8.0"}
+    assert manager.build_for("dgx-kit/velogb10:0.8.1") == "velogb10-0.8.1"
+    assert BUILDS["velogb10-0.8.1"]["args"] == {"VERSION": "v0.8.1"}
+
+
+def test_dockerfile_pins_the_published_0_8_1_archive():
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    text = (root / "images" / "velogb10" / "Dockerfile").read_text()
+    assert "ARG VERSION=v0.8.1" in text
+    assert "ARG SHA256=109a53c41e0d79e0b740bf0bb4efee074026275750fc9ba7c4f373c8c92d635b" in text
+
+
+def test_new_0_8_1_flags_reach_both_head_and_peer():
+    from dgxkit.control import DockerRunner
+    from tests.test_cluster import Box
+
+    config = {"head_ip": "192.0.2.1", "workers": [{"host": "q@192.0.2.2"}], "node_port": 29542,
+              "rdma_dev": "roce0"}
+    r = Recipe("test", "org/model", engine="velogb10", image="img:1", cluster=config, quantization="exl3",
+               extra_args=["--gpu-wait hybrid", "--proxy-owed-wait wfet"])
+    cmd = engine_command(r, PLAN, 8100, "/models")
+    assert cmd[cmd.index("--gpu-wait") + 1] == "hybrid"
+    assert cmd[cmd.index("--proxy-owed-wait") + 1] == "wfet"
+    local, worker = Box(), Box()
+    runner = DockerRunner(local)
+    runner.remote = lambda _: worker
+    runner.start(r, cmd, 8100, "/models")
+    peer = worker.ran[0][1]
+    assert peer[peer.index("--gpu-wait") + 1] == "hybrid"
+    assert peer[peer.index("--proxy-owed-wait") + 1] == "wfet"
+
+
+def test_flash_next_preset_uses_0_8_1_flags():
+    from dgxkit.control import extra_tokens
+
+    r = prepare("qwen38-flash-next-heretic-velo")
+    flags = extra_tokens(r.extra_args)
+    assert flags[flags.index("--gpu-wait") + 1] == "hybrid"
+    assert flags[flags.index("--proxy-owed-wait") + 1] == "wfet"
+    assert "v0.8.1" in r.notes
 
 
 def test_presets_hydrate_metadata_without_downloading_or_overwriting(monkeypatch, tmp_path):
