@@ -99,20 +99,18 @@ def test_flare_mounts_the_directory_that_actually_holds_the_core():
     A core normally lives under ~/.cache/flare/cores, which is outside models_root; a symlink
     there does not help because the link target is not mounted. Mounting models_root alone made
     `flare run` fail with "cannot access core ...: No such file or directory".
+
+    The path does not have to exist where dgx-kit runs: a peer's core is mounted by that peer's
+    own Docker daemon, and this container is not on that host.
     """
     from dgxkit.control import mounts
-    import pathlib, tempfile
     recipe = Recipe(name="m", repo="org/M", engine="flare",
+                    path="/home/q/.cache/flare/cores/models/m/gb10-tp2-202611290820/model.safetensors",
                     cluster={"workers": [], "head_ip": "10.0.0.1"})
-    with tempfile.TemporaryDirectory() as tmp:  # mounts() adds a folder only for a real core file
-        core = pathlib.Path(tmp) / "gb10-tp2-202611290820" / "model.safetensors"
-        core.parent.mkdir(parents=True)
-        core.write_bytes(b"x")
-        recipe.path = str(core)
-        out = mounts(recipe, "/home/q/models")
-        assert any(str(core).startswith(target.rstrip("/") + "/") for target in out), \
-            f"nothing in {sorted(out)} covers {core}"
-        assert all(v["mode"] == "ro" for v in out.values())
+    out = mounts(recipe, "/home/q/models")
+    assert "/home/q/.cache/flare/cores/models/m/gb10-tp2-202611290820" in out
+    assert "/home/q/models" in out  # the models folder the download and the drafts live in
+    assert all(v["mode"] == "ro" for v in out.values())
 
 
 def test_flare_peer_mounts_its_own_core_not_only_the_head_path():

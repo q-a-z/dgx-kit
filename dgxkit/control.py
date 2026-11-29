@@ -62,14 +62,16 @@ def mounts(r: Recipe, models_root: str, core_path: str | None = None) -> dict:
     if r.engine == "flare":
         # Rank one receives its package ranges from rank zero; only rank zero needs the package file.
         out = {models_root: {"bind": models_root, "mode": "ro"}}
-        # A prepared core usually lives under the Flare cache, outside the models folder. Mount the
-        # folder holding it at that same path so the engine can open the file the recipe names: a
-        # symlink under models_root does not help, its target is not mounted.
+        # A prepared core usually lives outside the models folder, so the folder holding it is
+        # mounted at that same path: a symlink under models_root does not help because its target
+        # is not mounted. The existence test runs on the node that mounts it, not here: a peer's
+        # path (the same core through its NFS mount) is absent from this container and from any
+        # other node, so only the shape of the path is checked here.
         for source in (core_path, weights_path(r, models_root)):
-            if not source:
+            if not source or not str(source).startswith("/"):
                 continue
             folder = str(Path(source).parent)
-            if Path(source).is_file() and folder not in out:
+            if folder not in out and folder != "/":
                 out[folder] = {"bind": folder, "mode": "ro"}
         if Path("/tmp/flare-export-cache").is_dir():
             out["/tmp/flare-export-cache"] = {"bind": "/tmp/flare-export-cache", "mode": "ro"}
