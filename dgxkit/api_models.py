@@ -245,7 +245,9 @@ async def watch_gateway(s) -> None:
 async def _sync_gateway(s, pub: dict[str, int]) -> None:
     st = getattr(s, "settings", None)
     url = st.gateway_url if st else None
-    host = None
+    # The engine host is the node whose ports serve the models, whichever gateway records them:
+    # a gateway on another node must be told this node's address, never its own.
+    host = lan_ip()
     if not url:
         # Someone else's LiteLLM already runs here: publish into it, never start a second one beside it.
         try:
@@ -257,11 +259,9 @@ async def _sync_gateway(s, pub: dict[str, int]) -> None:
                 s.gateway.problem = s.gateway.remote_problem = "LiteLLM is already running here; add its key in Settings to publish models to it"
                 return
             url = f"http://127.0.0.1:{found.get('port') or 4000}/v1"
-            host = lan_ip()
     if url:
-        from urllib.parse import urlparse
         from .gateway import sync_remote
-        s.gateway.problem = s.gateway.remote_problem = await asyncio.to_thread(sync_remote, url, gateway_key(s), pub, host or urlparse(url).hostname or "127.0.0.1")
+        s.gateway.problem = s.gateway.remote_problem = await asyncio.to_thread(sync_remote, url, gateway_key(s), pub, host)
         if not s.gateway.problem:
             s.gateway.published = dict(pub)
         return
