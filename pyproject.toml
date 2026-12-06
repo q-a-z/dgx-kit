@@ -1,6 +1,6 @@
 [project]
 name = "dgx-kit"
-version = "0.1.52"
+version = "0.2.0"
 description = "One-click dashboard and model manager for NVIDIA DGX Spark"
 requires-python = ">=3.11"
 dependencies = [

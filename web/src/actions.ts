@@ -1,3 +1,4 @@
+import { chooseRecipe } from './catalog'
 import { useState } from 'react'
 import { api, ApiError } from './api'
 import { useConfirm } from './components/Confirm'
@@ -33,8 +34,8 @@ export function useModelActions(entry: Entry, readonly: boolean, onChanged: () =
   }
   const doStop = () => call('Stopping', `${root}/stop`)
   const stop = async () => (await ask({ title: `Stop ${entry.name}?`, body: 'It stops serving right away. Requests in progress are lost, and it has to load again to come back.', label: 'Stop', danger: true })) && doStop()
-  const start = () => call('Starting', `${root}/start`, 'POST', false)
-  const restart = async () => (await ask({ title: `Restart ${entry.name}?`, body: 'It stops, then loads again; that takes minutes and requests in progress are lost.', label: 'Restart', danger: true })) && (await doStop()) && start()
+  const start = () => entry.service ? call('Starting', `${root}/start`, 'POST', false) : Promise.resolve(chooseRecipe({ recipe_id: entry.name }))
+  const restart = async () => (await ask({ title: `Restart ${entry.name}?`, body: 'It stops, then loads again; that takes minutes and requests in progress are lost.', label: 'Restart', danger: true })) && (await doStop()) && call('Starting', `${root}/start`, 'POST', false)
   const publish = async (on: boolean) => {
     if (!on && !(await ask({ title: `Unpublish ${entry.name}?`, label: 'Unpublish', danger: true,
       body: 'Clients can no longer reach it through the gateway. It keeps running, and Publish puts it back.' }))) return false

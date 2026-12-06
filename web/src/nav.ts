@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
  * Three pages: home, the models and drafts on disk, and settings. On home the hash also names what the side panel shows:
  * #/model/<name> for a model, #/run to add one. Picking a model never leaves the page.
  */
-export type Route = { page: 'home' | 'settings' | 'library'; arg?: string }
+export type Route = { page: 'home' | 'settings' | 'library' | 'recipes'; arg?: string }
 export const RUN = '+run'
 
 export function parse(hash: string): Route {
@@ -13,11 +13,12 @@ export function parse(hash: string): Route {
   if (page === 'run') return { page: 'home', arg: RUN }
   if (page === 'settings') return { page, arg: rest.join('/') || undefined }  // #/settings/<tab>
   if (page === 'library') return { page }
+  if (page === 'recipes') return { page, arg: rest.join('/') || undefined }
   return { page: 'home' }
 }
 
 export const href = (r: Route) =>
-  r.page === 'settings' ? `#/settings${r.arg ? `/${encodeURIComponent(r.arg)}` : ''}` : r.page === 'library' ? '#/library' : r.arg === RUN ? '#/run' : r.arg ? `#/model/${encodeURIComponent(r.arg)}` : '#/'
+  r.page === 'recipes' ? `#/recipes${r.arg ? `/${encodeURIComponent(r.arg)}` : ''}` : r.page === 'settings' ? `#/settings${r.arg ? `/${encodeURIComponent(r.arg)}` : ''}` : r.page === 'library' ? '#/library' : r.arg === RUN ? '#/run' : r.arg ? `#/model/${encodeURIComponent(r.arg)}` : '#/'
 export const go = (r: Route) => { location.hash = href(r) }
 export const select = (name: string | undefined) => go({ page: 'home', arg: name })
 

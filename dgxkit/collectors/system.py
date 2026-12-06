@@ -94,6 +94,34 @@ class SystemCollector:
             freqs[cpu] = int(Path(p).read_text()) // 1000  # kHz to MHz
         return freqs
 
+    def _thermal_sensors(self) -> list[dict]:
+        """GX10 CPU/SoC ACPI thermal zones, without probing hwmon or NVMe."""
+        sensors = []
+        for zone in sorted((self.root / "sys/class/thermal").glob("thermal_zone*")):
+            try:
+                chip = (zone / "type").read_text().strip()
+                if chip != "acpitz":
+                    continue
+                value = int((zone / "temp").read_text().strip()) / 1000
+            except (OSError, ValueError):
+                continue  # one unavailable sensor must not break hardware sampling
+            if -20 <= value <= 150:
+                sensors.append({"chip": chip, "label": zone.name, "unit": "C", "value": value})
+        return sensors
+
+    def _cpu_max_freqs(self) -> dict[str, int]:
+        """Hardware maximum per core, not one shared maximum for mixed CPU clusters."""
+        if not hasattr(self, "_max_freqs"):
+            self._max_freqs = {}
+            for path in (self.root / "sys/devices/system/cpu").glob("cpu[0-9]*/cpufreq/cpuinfo_max_freq"):
+                try:
+                    value = int(path.read_text().strip()) // 1000
+                except (OSError, ValueError):
+                    continue
+                if value > 0:
+                    self._max_freqs[path.parent.parent.name] = value
+        return dict(self._max_freqs)
+
     def _default_iface(self) -> str | None:
         """Interface of the default route (the box's real uplink, not docker/veth bridges)."""
         try:
@@ -147,10 +175,11 @@ class SystemCollector:
             },
             "load": [float(x) for x in self._read("proc/loadavg").split()[:3]],
             "cpu_freq_mhz": self._cpu_freqs(),
+            "cpu_freq_max_mhz": self._cpu_max_freqs(),
             "net_iface": self._default_iface(),
             "cpu_model": self._cpu_model(),
             "machine": self.machine(),
-            "sensors": [],
+            "sensors": self._thermal_sensors(),
         }
         if self._prev is not None:
             dt = t - self._prev_t

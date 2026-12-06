@@ -88,7 +88,8 @@ def test_patched_vllm_builds_leave_the_engine_default_and_are_choices(tmp_path):
     path, tag, args = d.api.built
     assert path.endswith("images/vllm") and tag == "dgx-kit/vllm:0.29-gb10" and args["SERIES"] == "0.29"
     assert m.image_for("vllm") == "vllm/vllm-openai:v1"  # only this model's choice changes, not every vLLM model
-    assert m.choices("vllm") == ["vllm/vllm-openai:v1", "dgx-kit/vllm:0.30-gb10",
+    from dgxkit.shared_runtime import IMAGE
+    assert m.choices("vllm") == ["vllm/vllm-openai:v1", IMAGE, "dgx-kit/vllm:0.30-gb10",
                                 "dgx-kit/vllm:nightly-gb10", "dgx-kit/vllm:0.29-gb10", "dgx-kit/vllm:0.33-gb10"]
     vllm = next(i for i in m.list() if i["engine"] == "vllm")
     assert [b["id"] for b in vllm["builds"]] == ["vllm-0.30-gb10", "vllm-nightly-gb10", "vllm-0.29-gb10", "vllm-0.33-gb10"]
@@ -194,3 +195,20 @@ def test_a_local_build_is_built_not_pulled(tmp_path):
         m.start_pull_image(d["tag"])
     m.set_image(d["engine"], d["tag"])
     assert m.start_pull(d["engine"]).kind == "build"  # the engine's own Pull button builds it instead
+
+
+def test_image_inventory_uses_one_bulk_request_and_recognizes_digests():
+    from types import SimpleNamespace
+    calls = []
+    digest = 'org/image@sha256:' + 'a' * 64
+    def listing():
+        calls.append(True)
+        return [{'Id': 'sha256:local', 'RepoTags': ['org/image:latest'], 'RepoDigests': [digest], 'Created': 100}]
+    def forbidden(*args, **kwargs):
+        raise AssertionError('must not inspect each image')
+    docker = SimpleNamespace(api=SimpleNamespace(images=listing), images=SimpleNamespace(list=forbidden, get=forbidden))
+    manager = ImageManager(docker)
+    assert manager.is_ready(digest) and manager.is_ready('org/image:latest')
+    assert manager.is_ready('sha256:local') and len(calls) == 1
+    manager.forget()
+    assert manager.is_ready(digest) and len(calls) == 2

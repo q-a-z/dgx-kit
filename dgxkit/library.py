@@ -237,7 +237,8 @@ def describe(path: Path, files: list[str]) -> dict | None:
     arch = archs if isinstance(archs, str) else archs[0]
     if not arch and any(f.startswith("eagle") for f in files):
         arch = "Eagle3"
-    quant = (config.get("quantization_config") or {}).get("quant_method")
+    from .model_metadata import weight_quantization
+    quant = weight_quantization(config)
     name = _hf_name(path) or path.name
     return {
         "name": name,

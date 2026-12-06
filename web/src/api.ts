@@ -17,6 +17,7 @@ export type System = {
   memory: { total_bytes: number; used_bytes: number; available_bytes: number; cached_bytes: number; swap_used_bytes: number }
   load: number[]
   cpu_freq_mhz: Record<string, number>
+  cpu_freq_max_mhz?: Record<string, number>
   sensors: Sensor[]
   cpu_pct?: Record<string, number>
   net_rx_bps?: Record<string, number>
@@ -69,6 +70,7 @@ export type Recipe = {
   draft_method: string | null
   num_speculative_tokens: number
   kv_cache_dtype: string
+  kv_cache_bytes?: number | null
   max_context: number | null
   min_context: number
   min_concurrency: number

@@ -22,6 +22,9 @@ class FakeRunner:
     def status(self):
         return {n: {"state": "running", "port": p, "id": f"id-{n}", "engine": "vllm", "meta": {}} for n, p in self.running.items()}
 
+    def worker_status(self):
+        return []
+
     def ports_in_use(self):
         return set(self.running.values())
 
@@ -89,6 +92,8 @@ class FakeImages:
 
 @pytest.fixture
 def env(tmp_path, monkeypatch, request):
+    # legacy lifecycle cases isolate the image capability policy, tested in test_catalog_api.
+    monkeypatch.setattr("dgxkit.api_catalog.require_compatible", lambda *_: None)
     if "page_dir" not in request.fixturenames:  # API tests run without a built page
         monkeypatch.setenv("DGXKIT_WEB_DIR", str(tmp_path / "no-page"))
     models = tmp_path / "models"
@@ -988,6 +993,34 @@ def test_cluster_diagnosis_identifies_the_rank_with_a_permission_error(env):
     diagnosis = client.get("/api/models/llama/diagnosis").json()
     assert diagnosis["cause"] == "checkpoint_permission" and "rank 1 on gx10-2" in diagnosis["detail"]
     assert "rank 1 on gx10-2" in client.get("/api/models/llama/logs").json()["logs"]
+
+
+def test_model_logs_can_return_independent_rank_streams(env):
+    client, s, _ = env
+    client.post("/api/models", json=model_body(cluster=CLUSTER))
+    s.runner.logs = lambda name, tail: f"head request\nhead tail={tail}"
+    s.runner.worker_logs = lambda recipe, tail: {
+        "rank 1 on gx10-2": f"worker 1 graph\nworker tail={tail}",
+        "rank 2 on gx10-3": "worker 2 warning",
+    }
+    response = client.get("/api/models/llama/logs?separate=true&tail=300")
+    assert response.status_code == 200
+    assert response.json() == {"streams": [
+        {"id": "head", "label": "Head", "logs": "head request\nhead tail=300"},
+        {"id": "rank 1 on gx10-2", "label": "Worker 1 on gx10-2", "logs": "worker 1 graph\nworker tail=300"},
+        {"id": "rank 2 on gx10-3", "label": "Worker 2 on gx10-3", "logs": "worker 2 warning"},
+    ]}
+    assert not s.runner.started
+
+
+def test_single_node_separate_logs_have_only_head_and_cap_the_tail(env):
+    client, s, _ = env
+    client.post("/api/models", json=model_body())
+    s.runner.logs = lambda name, tail: f"head tail={tail}"
+    assert client.get("/api/models/llama/logs?separate=true&tail=10000").json() == {
+        "streams": [{"id": "head", "label": "Head", "logs": "head tail=5000"}],
+    }
+    assert not s.runner.started
 
 
 def test_gateway_reconciles_engine_readiness_and_exit(env):

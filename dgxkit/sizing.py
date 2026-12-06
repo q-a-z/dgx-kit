@@ -5,15 +5,11 @@ Hybrid models (Mamba, linear attention) only pay KV for their full-attention lay
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from .cache_memory import cache_memory, kv_per_token, text_config
 
 GIB = 2**30
 KV_DTYPE_BYTES = {"fp8": 1, "fp8_e4m3": 1, "fp8_e5m2": 1, "bf16": 2, "fp16": 2, "auto": 2}
-
-
-def text_config(config: dict) -> dict:
-    """Vision-language configs keep the language model under text_config."""
-    return config.get("text_config") or config.get("llm_config") or config
 
 
 def attention_layers(config: dict) -> int:
@@ -32,18 +28,7 @@ def attention_layers(config: dict) -> int:
 
 
 def kv_bytes_per_token(config: dict, kv_dtype: str = "auto", *, tensor_parallel_size: int = 1) -> int:
-    c = text_config(config)
-    heads = c.get("num_attention_heads")
-    kv_heads = c.get("num_key_value_heads") or heads
-    head_dim = c.get("head_dim") or (c["hidden_size"] // heads if heads and c.get("hidden_size") else None)
-    if not kv_heads or not head_dim:
-        raise ValueError("the model's config doesn't say how big its attention is, so the KV cache can't be sized")
-    if tensor_parallel_size < 1:
-        raise ValueError("tensor parallel size must be positive")
-    if kv_heads % tensor_parallel_size and tensor_parallel_size % kv_heads:
-        raise ValueError("KV heads and tensor parallel size must divide one another")
-    kv_heads = max(1, kv_heads // tensor_parallel_size)
-    return 2 * attention_layers(config) * kv_heads * head_dim * KV_DTYPE_BYTES.get(kv_dtype, 2)
+    return kv_per_token(config, kv_dtype, tensor_parallel_size)
 
 
 @dataclass
@@ -59,6 +44,18 @@ class Plan:
     gpu_fraction: float | None = None
     # What the model should take in all: weights with headroom, the KV cache, and a little for the engine itself.
     total_bytes: int = 0
+    draft_kv_bytes: int = 0
+    hybrid_state_bytes: int = 0
+    auxiliary_kv_bytes: int = 0
+    engine_reserve_bytes: int = 0
+    system_reserve_bytes: int = 0
+    required_bytes: int = 0
+    state_pool_size: int = 0
+    memory_notes: list[str] = field(default_factory=list)
+
+    @property
+    def cache_bytes(self) -> int:
+        return self.kv_bytes + self.draft_kv_bytes + self.hybrid_state_bytes + self.auxiliary_kv_bytes
 
 
 def plan(
@@ -76,6 +73,16 @@ def plan(
     total_bytes: int | None = None,
     cap_pool: bool = False,
     tensor_parallel_size: int = 1,
+    engine: str | None = None,
+    draft_config: dict | None = None,
+    draft_method: str | None = None,
+    num_speculative_tokens: int = 0,
+    draft_kv_dtype: str = "bf16",
+    draft_tensor_parallel_size: int = 1,
+    engine_reserve_bytes: int = 2 * GIB,
+    state_pool_size: int | None = None,
+    conv_dtype: str | None = None,
+    ssm_dtype: str | None = None,
 ) -> Plan:
     """Largest context (halving from max_context) that leaves min_concurrency in the pool.
 
@@ -87,48 +94,54 @@ def plan(
     as big as the chosen context times min_concurrency needs (plus a little), so a model takes the memory it needs, not all of it.
     """
     c = text_config(config)
-    model_max = c.get("max_position_embeddings")
-    if reserve_bytes < 0:
-        raise ValueError("memory reserve must not be negative")
-    # An explicit context is kept even beyond the config's max_position_embeddings: many models serve more than their
-    # config says (Nemotron 3.5 to 1M with VLLM_ALLOW_LONG_MAX_MODEL_LEN). Only the default is capped by the model.
-    max_context = max_context or model_max or 32768
-    per_token = kv_bytes_per_token(config, kv_dtype, tensor_parallel_size=tensor_parallel_size)
-    kv_budget = available_bytes - reserve_bytes - int(weights_bytes * (1 + headroom_fraction))
-    if kv_budget <= 0:
-        return Plan(0, 0, 0, 0.0, False, "weights don't fit in free memory")
+    if reserve_bytes < 0 or engine_reserve_bytes < 0:
+        raise ValueError("memory reserves must not be negative")
+    if weights_bytes < 0 or min_concurrency <= 0:
+        raise ValueError("weights and concurrency must be nonnegative and positive respectively")
+    max_context = max_context or c.get("max_position_embeddings") or 32768
+    footprint = cache_memory(config, kv_dtype, engine=engine, concurrency=min_concurrency,
+                             tp=tensor_parallel_size, draft_config=draft_config,
+                             draft_method=draft_method, num_speculative_tokens=num_speculative_tokens,
+                             draft_kv_dtype=draft_kv_dtype, draft_tp=draft_tensor_parallel_size,
+                             state_pool_size=state_pool_size, conv_dtype=conv_dtype, ssm_dtype=ssm_dtype)
+    per_token = footprint.target_per_token
+    combined_per_token = per_token + footprint.draft_per_token + footprint.auxiliary_per_token
+    weights_with_headroom = int(weights_bytes * (1 + headroom_fraction))
+    fixed = weights_with_headroom + engine_reserve_bytes + footprint.hybrid_state_bytes
+    kv_budget = available_bytes - reserve_bytes - fixed
+    desired_pool = int(max_context * min_concurrency * 1.05) + 1
+    required = fixed + desired_pool * combined_per_token + reserve_bytes
 
-    def total(kv: int) -> int:
-        return int(weights_bytes * (1 + headroom_fraction) + kv + 2 * GIB)
+    def finish(ctx: int, pool: int, ok: bool, reason: str = "", fixed_kv: int | None = None) -> Plan:
+        target = fixed_kv if fixed_kv is not None else pool * per_token
+        draft = pool * footprint.draft_per_token
+        auxiliary = pool * footprint.auxiliary_per_token
+        total = fixed + target + draft + auxiliary
+        fraction = round(min(0.92, max(0.05, total / total_bytes)), 3) if total_bytes else None
+        return Plan(ctx, pool, target, round(pool / ctx, 2) if ctx else 0.,
+                    ok and total + reserve_bytes <= available_bytes, reason, fraction, total,
+                    draft, footprint.hybrid_state_bytes, auxiliary, engine_reserve_bytes,
+                    reserve_bytes, required, footprint.state_pool_size, footprint.notes)
 
-    def frac(kv: int) -> float | None:
-        if not total_bytes:
-            return None
-        need = weights_bytes * (1 + headroom_fraction) + kv + 2 * GIB
-        return round(min(0.92, max(0.05, need / total_bytes)), 3)
-
-    if kv_cache_bytes:  # the user fixed the KV cache size: keep it, only check it fits
+    if kv_cache_bytes is not None:
+        if kv_cache_bytes <= 0 or per_token <= 0:
+            raise ValueError("fixed KV cache requires positive bytes and attention cache dimensions")
         pool = kv_cache_bytes // per_token
-        ctx = max_context  # as the user wrote it; the engine checks it against its own pool
-        ok = kv_cache_bytes <= kv_budget
-        reason = ""
-        if ok and pool < ctx:
-            ok = False
-            reason = "the fixed KV cache cannot hold one requested context"
-        elif ok and ctx and pool / ctx < min_concurrency:
-            ok = False
-            reason = f"the fixed KV cache supports only {pool / ctx:.2f} concurrent contexts (need {min_concurrency:g})"
-        return Plan(ctx, pool, kv_cache_bytes, round(pool / ctx, 2) if ctx else 0.0, ok,
-                    reason if ok or reason else "the fixed KV cache doesn't fit in free memory",
-                    frac(kv_cache_bytes), total(kv_cache_bytes))
-    pool = kv_budget // per_token
+        required = fixed + kv_cache_bytes + pool * (footprint.draft_per_token + footprint.auxiliary_per_token) + reserve_bytes
+        fits = required <= available_bytes
+        reason = "" if fits else "the fixed KV cache, draft/state caches and reserves don't fit in free memory"
+        if fits and pool < max_context:
+            fits, reason = False, "the fixed KV cache cannot hold one requested context"
+        elif fits and pool / max_context < min_concurrency:
+            fits, reason = False, f"the fixed KV cache supports only {pool / max_context:.2f} concurrent contexts (need {min_concurrency:g})"
+        return finish(max_context, pool, fits, reason, kv_cache_bytes)
+    if kv_budget < 0:
+        return finish(max_context, desired_pool, False, "weights, hybrid states and engine reserve don't fit in free memory")
+    pool = kv_budget // combined_per_token if combined_per_token else desired_pool
     ctx = max_context
     while ctx >= min_context:
         if pool / ctx >= min_concurrency:
             used = min(pool, int(ctx * min_concurrency * 1.05) + 1) if cap_pool else pool
-            return Plan(ctx, used, used * per_token, round(used / ctx, 2), True, "", frac(used * per_token), total(used * per_token))
+            return finish(ctx, used, True)
         ctx //= 2
-    if pool >= min_context:
-        return Plan(min_context, pool, pool * per_token, round(pool / min_context, 2), True,
-                    f"concurrency below {min_concurrency} even at the minimum context", frac(pool * per_token), total(pool * per_token))
-    return Plan(0, pool, pool * per_token, 0.0, False, "not enough memory for the minimum context")
+    return finish(max_context, desired_pool, False, "not enough memory for the requested context and concurrency")

@@ -51,10 +51,10 @@ def test_vl_config_uses_text_config():
 
 def test_plan_picks_largest_context_with_two_way_concurrency():
     p = plan(LLAMA_8B, weights_bytes=16 * GIB, available_bytes=100 * GIB)
-    # budget = 100 - 8 - 17.6 = 74.4 GiB -> 609,484 tokens at 128 KiB
+    # budget = 100 - 8 - 2 (engine) - 17.6 = 72.4 GiB
     assert p.fits and p.context_tokens == 131072
     assert p.concurrency >= 2
-    assert p.kv_pool_tokens == int((100 * GIB - 8 * GIB - int(16 * GIB * 1.1)) // 131072)
+    assert p.kv_pool_tokens == int((100 * GIB - 8 * GIB - 2 * GIB - int(16 * GIB * 1.1)) // 131072)
 
 
 def test_plan_halves_context_when_memory_is_tight():
@@ -111,7 +111,8 @@ def test_a_model_takes_what_its_context_needs_not_all_free_memory():
     assert greedy.total_bytes > 95 * GIB                          # it filled the machine
     assert modest.context_tokens == 32768 and modest.concurrency <= 2.2
     assert modest.fits and modest.total_bytes < 85 * GIB            # 54 GB of weights, ~21 GB of KV, headroom
-    assert greedy.total_bytes - modest.total_bytes > 20 * GIB       # and 20+ GB stay free for others
+    assert greedy.total_bytes > modest.total_bytes
+    assert 0 <= free - 8 * GIB - greedy.total_bytes < kv_bytes_per_token(cfg)
     assert modest.gpu_fraction < greedy.gpu_fraction              # vLLM is told to take less, too
 
 

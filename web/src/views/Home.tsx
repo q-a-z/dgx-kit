@@ -11,7 +11,7 @@ import type { Slo } from '../tiles/modelTiles'
 import { TileGrid } from '../tiles/TileGrid'
 import { usePoll } from '../usePoll'
 import { MemoryMap } from './MemoryMap'
-import { ModelList } from './ModelList'
+import { CatalogList as ModelList } from './CatalogList'
 import { ModelPanel, type Preview } from './ModelPanel'
 import { RunPanel, type Ghost } from './RunPanel'
 import { ServicePanel } from './Services'
@@ -40,7 +40,7 @@ export function Home({ view, setView, latest, history, entries, orphans, alerts,
   const [ghost, setGhost] = useState<Ghost>(null)
   const log = usePoll<Action[]>('/api/log', 10000)
   // With nothing picked, show what most needs looking at, else the first model that's serving.
-  const shown = sel ?? alerts.find((a) => a.model)?.model ?? entries.find((e) => e.state === 'running')?.name ?? entries[0]?.name
+  const shown = sel ?? alerts.find((a) => a.model)?.model ?? entries.find((e) => e.state === 'running')?.name
   useEffect(() => { setTab('live'); setPreview(null) }, [shown])
   const entry = entries.find((e) => e.name === shown)
   const onOpen = (name: string, t: Tab) => { select(name); setTimeout(() => setTab(t)) }
@@ -58,8 +58,8 @@ export function Home({ view, setView, latest, history, entries, orphans, alerts,
         <section className="panel">
           {!loaded ? <p className="muted">Loading…</p> : sel ? <p className="empty-note">No model called {sel} on this box.</p> : (
             <div className="empty-note">
-              <p><b>No models yet.</b> A fresh box starts empty.</p>
-              <p className="muted">Run one from Hugging Face, or set up one that’s already in a folder on this box.</p>
+              <p><b>Model details</b></p>
+              <p className="muted">Choose a model to select a launch recipe. Open a running instance for its live details.</p>
               <button className="primary" onClick={() => select(RUN)}>Run a model</button>
             </div>
           )}
@@ -71,7 +71,7 @@ export function Home({ view, setView, latest, history, entries, orphans, alerts,
       <button className={view === 'list' ? 'active' : ''} aria-pressed={view === 'list'} onClick={() => setView('list')} title="Models in a list with details beside it">Model list</button>
     </div>
   )
-  const spark = <SparkCard latest={latest} />
+  const spark = <SparkCard latest={latest} history={history} />
 
   return (
     <>

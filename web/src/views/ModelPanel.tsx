@@ -1,5 +1,6 @@
+import { KvCalculator } from '../components/KvCalculator'
 import { usePoll } from '../usePoll'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useModelActions } from '../actions'
 import { toast } from '../toast'
 import { PullProgress } from './Other'
@@ -224,10 +225,10 @@ function QuickSettings({ entry, model, readonly, onChanged, onPreview }: {
   const saveNote = () => saveFields({ notes: note }, 'Note saved.')
   const saveTitle = () => saveFields({ title: title.trim() }, title.trim() ? 'Display name saved.' : 'Display name reset.')
   const own = entry.running ? entry.memBytes ?? 0 : 0
-  const changed = FIELDS.filter((f) => r[f.key] !== model[f.key])
+  const changed = [...FIELDS.filter((f) => r[f.key] !== model[f.key]), ...(r.kv_cache_bytes !== model.kv_cache_bytes ? [{ key: 'kv_cache_bytes' as const }] : [])]
   const fillChanged = !!r.fill_memory !== !!model.fill_memory
   const timer = useRef<number | undefined>(undefined)
-  const body = (x: Recipe) => ({ max_context: x.max_context, min_concurrency: x.min_concurrency, kv_cache_dtype: x.kv_cache_dtype, fill_memory: !!x.fill_memory })
+  const body = (x: Recipe) => ({ max_context: x.max_context, min_concurrency: x.min_concurrency, kv_cache_dtype: x.kv_cache_dtype, kv_cache_bytes: x.kv_cache_bytes, fill_memory: !!x.fill_memory })
 
   useEffect(() => {
     api<Plan>(`/api/models/${q}/plan?own_bytes=${own}`, { method: 'POST', json: body(model) }).then(setNow).catch(() => {})
@@ -241,13 +242,13 @@ function QuickSettings({ entry, model, readonly, onChanged, onPreview }: {
         onPreview(p.fits ? { name: model.name, bytes: Math.round((model.weights_bytes + model.draft_weights_bytes) * 1.1) + p.kv_bytes } : null)
       }).catch(() => {})
     }, 250)
-  }, [r.max_context, r.min_concurrency, r.kv_cache_dtype, r.num_speculative_tokens, r.fill_memory]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [r.max_context, r.min_concurrency, r.kv_cache_dtype, r.num_speculative_tokens, r.fill_memory, r.kv_cache_bytes]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onPreview(null), []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async (then: 'restart' | 'start' | null) => {
     setMsg(null)
     try {
-      const { container: _c, live: _l, downloaded: _d, ...rest } = { ...model, ...r } as ModelRow
+      const { container: _c, live: _l, downloaded: _d, options: _options, ...rest } = { ...model, ...r } as ModelRow
       await api(`/api/models/${q}`, { method: 'PUT', json: rest })
       onPreview(null)
       if (then === 'restart') await a.restart()
@@ -285,6 +286,7 @@ function QuickSettings({ entry, model, readonly, onChanged, onPreview }: {
         <input type="checkbox" checked={!!r.fill_memory} onChange={(e) => setR({ ...r, fill_memory: e.target.checked })} />
         Use all free memory <small className="muted">(off: only what the context needs{(plan ?? now) ? `, about ${fmtBytes((plan ?? now)!.total_bytes ?? 0)} in all` : ''})</small>
       </label>
+      <KvCalculator recipeId={model.name} settings={r} disabled={readonly} onApply={(bytes) => setR({ ...r, kv_cache_bytes: bytes, fill_memory: false })} />
       {plan && now && (
         <p className={`preview ${plan.fits ? '' : 'bad'}`}>
           {plan.fits ? <>
@@ -297,7 +299,7 @@ function QuickSettings({ entry, model, readonly, onChanged, onPreview }: {
       <div className="row">
         {verb && <button className="primary" disabled={(!changed.length && !fillChanged) || a.locked || (plan != null && !plan.fits)} title={a.locked ? a.why ?? undefined : undefined}
           onClick={() => save(verb)}>{verb === 'restart' ? 'Restart' : 'Start'} with {changed.length || 'no'} change{changed.length === 1 ? '' : 's'}</button>}
-        <button disabled={!changed.length} onClick={() => save(null)}>Save only</button>
+        <button disabled={readonly || (!changed.length && !fillChanged)} onClick={() => save(null)}>Save only</button>
         {changed.length > 0 && <button className="ghost" onClick={() => setR(model)}>Undo</button>}
         <span className="grow" />
         <button className="ghost" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Hide all settings' : 'All settings and flags'}</button>
@@ -327,35 +329,87 @@ function QuickSettings({ entry, model, readonly, onChanged, onPreview }: {
           <PullProgress job={{ kind: model.preparing.kind ?? 'pull', state: model.preparing.state ?? 'running', error: model.preparing.error ?? null, tail: model.preparing.tail ?? [], progress: model.preparing.progress }} />
         </div>
       )}
-      {all && <Editor model={model} onDone={(t) => { setMsg({ text: t }); toast(t); onChanged() }} />}
+      {all && <Editor recipeMode model={model} onDone={(t) => { setMsg({ text: t }); toast(t); onChanged() }} />}
     </div>
   )
 }
 
-/** The model's log tail, refreshed while open, following the end unless scrolled up. */
+type LogStream = { id: string; label: string; logs: string }
+
+/** Each rank follows its own log tail and retains its own scroll position. */
 export function Logs({ name, external }: { name: string; external: boolean }) {
-  const [text, setText] = useState('')
-  const pre = useRef<HTMLPreElement>(null)
-  const follow = useRef(true)
+  return <RankLogs key={`${external}:${name}`} name={name} external={external} />
+}
+
+function RankLogs({ name, external }: { name: string; external: boolean }) {
+  const [streams, setStreams] = useState<LogStream[]>([])
+  const [selected, setSelected] = useState('head')
+  const [error, setError] = useState('')
+  const tabsId = useId()
   useEffect(() => {
-    const path = external ? `/api/running/${encodeURIComponent(name)}/logs?tail=300` : `/api/models/${encodeURIComponent(name)}/logs?tail=300`
+    const path = external ? `/api/running/${encodeURIComponent(name)}/logs?tail=300` : `/api/models/${encodeURIComponent(name)}/logs?tail=300&separate=true`
     let stop = false
-    const load = () => api<{ logs: string }>(path).then((r) => !stop && setText(r.logs || 'No output yet.')).catch((e: Error) => !stop && setText(e.message))
+    let pending = false
+    const load = async () => {
+      if (pending) return
+      pending = true
+      try {
+        const r = await api<{ logs?: string; streams?: LogStream[] }>(path)
+        if (!stop) {
+          setStreams(r.streams ?? [{ id: 'head', label: 'Head', logs: r.logs ?? '' }])
+          setError('')
+        }
+      } catch (e) {
+        if (!stop) setError(e instanceof Error ? e.message : String(e))
+      } finally { pending = false }
+    }
     load()
     const id = setInterval(load, 3000)
     return () => { stop = true; clearInterval(id) }
   }, [name, external])
-  useEffect(() => {
-    if (pre.current && follow.current) pre.current.scrollTop = pre.current.scrollHeight
-  }, [text])
+  const active = streams.some((s) => s.id === selected) ? selected : 'head'
   return (
     <>
-      <p className="muted hint">Last 300 lines, refreshing every 3 seconds.</p>
-      <pre ref={pre} className="logs" onScroll={(e) => {
-        const el = e.currentTarget
-        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 30
-      }}>{text || 'Loading…'}</pre>
+      {streams.length > 1 && <div className="tabs" role="tablist" aria-label="Log sources">
+        {streams.map((stream, i) => <button key={stream.id} id={`${tabsId}-tab-${i}`} role="tab"
+          aria-selected={active === stream.id} aria-controls={`${tabsId}-panel-${i}`}
+          tabIndex={active === stream.id ? 0 : -1} className={active === stream.id ? 'on' : ''}
+          onClick={() => setSelected(stream.id)} onKeyDown={(e) => {
+            const next = e.key === 'ArrowRight' ? (i + 1) % streams.length
+              : e.key === 'ArrowLeft' ? (i + streams.length - 1) % streams.length
+              : e.key === 'Home' ? 0 : e.key === 'End' ? streams.length - 1 : -1
+            if (next < 0) return
+            e.preventDefault()
+            setSelected(streams[next].id)
+            document.getElementById(`${tabsId}-tab-${next}`)?.focus()
+          }}>{stream.label}</button>)}
+      </div>}
+      <p className="muted hint">Last 300 lines per source, refreshing every 3 seconds.</p>
+      {error && <p className="bad" role="status">{error}</p>}
+      {!streams.length && !error && <pre className="logs">Loading…</pre>}
+      {streams.map((stream, i) => <LogPane key={`${name}:${stream.id}`} text={stream.logs}
+        active={active === stream.id} id={`${tabsId}-panel-${i}`}
+        tabId={streams.length > 1 ? `${tabsId}-tab-${i}` : undefined} />)}
     </>
+  )
+}
+
+function LogPane({ text, active, id, tabId }: { text: string; active: boolean; id: string; tabId?: string }) {
+  const pre = useRef<HTMLPreElement>(null)
+  const follow = useRef(true)
+  const scrollTop = useRef(0)
+  useEffect(() => {
+    if (pre.current && active) pre.current.scrollTop = follow.current ? pre.current.scrollHeight : scrollTop.current
+  }, [text, active])
+  return (
+    <div id={id} role={tabId ? 'tabpanel' : undefined} aria-labelledby={tabId} hidden={!active}>
+      <pre ref={pre} className="logs" tabIndex={0} onScroll={(e) => {
+        if (!active) return
+        const el = e.currentTarget
+        scrollTop.current = el.scrollTop
+        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 30
+      }}>{text || 'No output yet.'}</pre>
+    </div>
   )
 }
 

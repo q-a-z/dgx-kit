@@ -1,11 +1,10 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Pause, Play } from 'lucide-react'
 import { fmtNum, fmtTime, resetStats, sum as rateSum, type Live, type Snapshot } from '../api'
 import { toast } from '../toast'
-import { Donut } from '../components/Donut'
 import { Icon } from '../components/Icon'
-
-// GB10 GPU power scale; the zones above 80 W are where the box runs hot and loud.
-const POWER_MAX = 120
+import { PowerGauge, TemperatureGauge } from '../components/HardwareGauges'
+import { ClockGauge, CoreLoadGauge, LoadGauge, NetworkGauge } from '../components/PerformanceInstruments'
 
 /** The GB10 has no CPU-only sensor; its SoC's thermal zones are the acpitz ones, so the hottest of them stands for the CPU. */
 function cpuTemp(latest: Snapshot): number | null {
@@ -64,68 +63,48 @@ function TrafficStats({ latest }: { latest: Snapshot }) {
   )
 }
 
-// Where the rings top out; the scale is square-root, so light traffic still shows.
-const NET_MAX_MB = 1000
-const DISK_MAX_MB = 3000
-const mb = (bps: number | null | undefined) => (bps == null ? null : bps / 1e6)
 /** The main interface's rate, else the sum over all of them (as the Network tile does). */
 function net(latest: Snapshot, key: 'net_rx_bps' | 'net_tx_bps'): number | undefined {
   const r = latest.system?.[key], iface = latest.system?.net_iface
   return r ? (iface && iface in r ? r[iface] : rateSum(r)) : undefined
 }
 
-/** The CPU's cores as small bars, the same view as the CPU tile at the bottom, sized to stand beside the ring gauges. */
-function CoreGauge({ latest }: { latest: Snapshot }) {
-  const s = latest.system
-  const cores = Object.entries(s?.cpu_pct ?? {}).filter(([k]) => k !== 'cpu').sort(([a], [b]) => Number(a.slice(3)) - Number(b.slice(3)))
-  if (!cores.length) return null
-  return (
-    <div className="donut core-gauge">
-      <div className="core-grid" role="group" aria-label="Load per CPU core" style={{ gridTemplateColumns: `repeat(${Math.ceil(Math.sqrt(cores.length))}, 17px)` }}>
-        {cores.map(([k, v]) => (
-          <div key={k} className={`core ${v >= 97 ? 'crit' : v >= 85 ? 'warn' : ''}`} title={`Core ${k.slice(3)}: ${fmtNum(v)}% at ${fmtNum(s?.cpu_freq_mhz[k])} MHz`}>
-            <i style={{ height: `${Math.max(v, 4)}%` }} />
-          </div>
-        ))}
-      </div>
-      <span className="lbl">CPU cores</span>
-    </div>
-  )
-}
-
-const CLOCK_MAX_MHZ = 4000 // the GB10's fastest cores boost to about 3.9 GHz, its GPU to 3.0
-/** The CPU's clock: the average over its cores (they run at different speeds). */
-function cpuClock(latest: Snapshot): number | null {
-  const f = Object.values(latest.system?.cpu_freq_mhz ?? {}).filter((x) => x > 0)
-  return f.length ? f.reduce((a, b) => a + b, 0) / f.length : null
-}
-
 export const TINTS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)']
 
 /** The box itself, in one row: GPU heat, power, free memory and the gateway, each with what it means. */
-export function SparkCard({ latest }: { latest: Snapshot }) {
+export function SparkCard({ latest, history = [] }: { latest: Snapshot; history?: Snapshot[] }) {
+  const [paused, setPaused] = useState(false)
+  const [visible, setVisible] = useState(true)
+  const panel = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting))
+    if (panel.current) observer.observe(panel.current)
+    return () => observer.disconnect()
+  }, [])
   const g = latest.gpu
   const throttled = !!g?.events.length
   return (
-    <section className="system" aria-label="System">
+    <section ref={panel} className="system" aria-label="System" data-motion={paused || !visible ? 'paused' : 'live'}>
       <div className="sys-row">
         {g && (
-          <div className="gauges">
-            <Donut label="Temperature" value={g.temp_c} tag="GPU" second={{ value: cpuTemp(latest), tag: 'CPU' }} min={20} max={100} unit="°C"
-              zones={[{ upTo: 70, color: 'var(--ok)' }, { upTo: 85, color: 'var(--warn)' }, { upTo: 100, color: 'var(--bad)' }]} />
-            <Donut label="GPU power" value={g.power_w} max={POWER_MAX} unit="W"
-              zones={[{ upTo: 80, color: 'var(--ok)' }, { upTo: 100, color: 'var(--warn)' }, { upTo: POWER_MAX, color: 'var(--bad)' }]} />
-            <Donut label="Clock" value={g.sm_clock_mhz} tag="GPU" second={{ value: cpuClock(latest), tag: 'CPU' }} max={CLOCK_MAX_MHZ} unit="MHz" />
-            <Donut label="Load" value={g.util_pct} tag="GPU" second={{ value: latest.system?.cpu_pct?.cpu, tag: 'CPU' }} max={100} unit="%"
-              zones={[{ upTo: 75, color: 'var(--s1)' }, { upTo: 90, color: 'var(--warn)' }, { upTo: 100, color: 'var(--bad)' }]} />
-            <Donut label="Network" value={mb(net(latest, 'net_rx_bps'))} tag="In" second={{ value: mb(net(latest, 'net_tx_bps')), tag: 'Out' }} max={NET_MAX_MB} unit="MB/s" curve fine />
-            <Donut label="Disk" value={mb(rateSum(latest.system?.disk_read_bps))} tag="Read" second={{ value: mb(rateSum(latest.system?.disk_write_bps)), tag: 'Write' }} max={DISK_MAX_MB} unit="MB/s" curve fine />
-            <CoreGauge latest={latest} />
+          <div className="gauges hardware-instruments">
+            <TemperatureGauge gpu={g.temp_c} cpu={cpuTemp(latest)} />
+            <PowerGauge value={g.power_w} />
+            <LoadGauge cpu={latest.system?.cpu_pct?.cpu} gpu={g.util_pct} />
+            <ClockGauge latest={latest} history={history} />
+            <NetworkGauge receive={net(latest, 'net_rx_bps')} transmit={net(latest, 'net_tx_bps')} />
+            <CoreLoadGauge loads={latest.system?.cpu_pct} frequencies={latest.system?.cpu_freq_mhz} />
             {throttled && <span className="warn small throttle">▲ throttling</span>}
           </div>
         )}
       </div>
-      <div className="stats-line"><TrafficStats latest={latest} /></div>
+      <div className="stats-line"><TrafficStats latest={latest} />
+        <button type="button" className="ghost instrument-motion" aria-pressed={paused}
+          aria-label={paused ? 'Resume indicator animations' : 'Pause indicator animations'}
+          title="Only animations pause; readings keep updating" onClick={() => setPaused(!paused)}>
+          {paused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}<span>Motion</span>
+        </button>
+      </div>
     </section>
   )
 }

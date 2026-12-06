@@ -206,7 +206,9 @@ def create_app(services: Services | None = None) -> FastAPI:
         await s.sampler.stop()
 
     app = FastAPI(title="DGX-kit", lifespan=lifespan)
+    from .api_catalog import router as catalog_router
     app.include_router(models_router)
+    app.include_router(catalog_router)
     app.include_router(services_router)
 
     @app.exception_handler(ValueError)
@@ -228,9 +230,11 @@ def create_app(services: Services | None = None) -> FastAPI:
         """In read-only mode, anything that would touch Docker, images or the models folder."""
         if method not in ("POST", "PUT", "DELETE"):
             return False
+        if path == "/api/recipes/inspect":
+            return False
         if method == "PUT" and re.fullmatch(r"/api/images/[a-z]+", path):
             return False  # picks which tag DGX-kit uses; nothing on the box changes
-        return (path.startswith(("/api/images", "/api/gateway", "/api/downloads", "/api/system/firmware", "/api/system/update", "/api/services"))
+        return (path.startswith(("/api/catalog", "/api/recipes", "/api/organization", "/api/images", "/api/gateway", "/api/downloads", "/api/system/firmware", "/api/system/update", "/api/services"))
                 or path == "/api/library/delete"
                 or re.fullmatch(r"/api/models/[^/]+/(start|stop|download)", path) is not None
                 or (method == "DELETE" and path.startswith("/api/models/")))

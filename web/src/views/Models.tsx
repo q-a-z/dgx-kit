@@ -1,9 +1,11 @@
+import { kvOptions } from '../components/kv-options'
 import { Pending } from '../components/Pending'
 import { toast } from '../toast'
 import { PullProgress } from './Other'
 import { useState } from 'react'
 import { api, copyText, fmtBytes, fmtNum, fmtRate, type Download, type Gateway, type ModelRow, type Plan, type Recipe } from '../api'
 import { usePoll } from '../usePoll'
+import { KvCalculator } from '../components/KvCalculator'
 import { Stat } from '../components/Stat'
 
 function PlanLine({ plan }: { plan: Plan }) {
@@ -115,7 +117,8 @@ function ImagePicker({ engine, value, onChange }: { engine: string; value: strin
   )
 }
 
-export function Editor({ model, onDone }: { model: ModelRow; onDone: (msg: string) => void }) {
+export function Editor({ model, onDone, recipeMode = false }: { model: ModelRow; onDone: (msg: string) => void; recipeMode?: boolean }) {
+  const endpoint = recipeMode ? '/api/recipes' : '/api/models'
   const [r, setR] = useState<Recipe>(model)
   const [extra, setExtra] = useState(model.extra_args.join('\n'))
   const [options, setOptions] = useState(model.options ?? '')
@@ -128,17 +131,17 @@ export function Editor({ model, onDone }: { model: ModelRow; onDone: (msg: strin
   const save = async () => {
     try {
       const { container: _c, live: _l, downloaded: _d, ...body } = { ...model, ...r } as ModelRow
-      const res = await api<{ applies_on_next_start: boolean }>(`/api/models/${model.name}`, {
+      const res = await api<{ applies_on_next_start: boolean }>(`${endpoint}/${model.name}`, {
         method: 'PUT',
         json: asText ? { ...body, options } : { ...body, extra_args: extra.split('\n').map((s) => s.trim()).filter(Boolean) },
       })
-      onDone(res.applies_on_next_start ? 'Saved. Restart the model to apply.' : 'Saved.')
+      onDone(res.applies_on_next_start ? 'Saved. Applies on the next explicit Start.' : 'Saved.')
     } catch (e) {
       setErr((e as Error).message)
     }
   }
   const restore = async (v: string) => {
-    await api(`/api/models/${model.name}/restore/${v}`, { method: 'POST' })
+    await api(`${endpoint}/${model.name}/restore/${v}`, { method: 'POST' })
     onDone(`Restored version ${v}.`)
   }
 
@@ -183,10 +186,14 @@ export function Editor({ model, onDone }: { model: ModelRow; onDone: (msg: strin
             <small className="muted">Same as an llmctl .conf: remove a line to clear it. Without --max-model-len and --kv-cache-memory-bytes DGX-kit sizes them from free memory.</small>
           </label>
         : <label className="full">Extra engine flags, one per line, each flag with its value (e.g. --max-num-seqs 2)<textarea rows={12} value={extra} onChange={(e) => setExtra(e.target.value)} /></label>}
+      <KvCalculator recipeId={model.name} settings={{ ...r, extra_args: extra.split('\n').map((s) => s.trim()).filter(Boolean) }} options={asText ? options : undefined} onApply={(bytes) => {
+        setR({ ...r, kv_cache_bytes: bytes, fill_memory: false })
+        if (asText) setOptions(kvOptions(options, bytes))
+      }} />
       {err && <p className="bad full">{err}</p>}
       <div className="row full">
         <button className="primary" onClick={save}>Save settings</button>
-        <button onClick={() => api<string[]>(`/api/models/${model.name}/versions`).then(setVersions)}>Earlier versions</button>
+        <button onClick={() => api<string[]>(`${endpoint}/${model.name}/versions`).then(setVersions)}>Earlier versions</button>
         {versions && (versions.length === 0
           ? <span className="muted">None yet</span>
           : versions.map((v) => <button key={v} onClick={() => restore(v)}>Restore {v}</button>))}

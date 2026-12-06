@@ -643,7 +643,7 @@ main { max-width: 1380px; }
 .sys-head .muted { font-size: 12px; }
 .sys-row { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; }
 .sys-row .cell { display: grid; gap: 8px; align-content: center; min-width: 0; }
-.gauges { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px 28px; align-items: flex-end; position: relative; }
+.gauges { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); row-gap: 20px; align-items: start; position: relative; padding-block: 4px; }
 .donut { display: grid; justify-items: center; gap: 0; width: 120px; }
 .donut .lbl { font-size: 12px; color: var(--muted); margin-top: -8px; text-align: center; white-space: nowrap; }
 .donut .dv { fill: var(--text); font: 600 22px var(--font); font-variant-numeric: tabular-nums; }
@@ -751,10 +751,26 @@ dialog.modal h3 { margin: 0 0 8px; font-size: 16px; }
 .pace { font-size: 11px; }
 .pace.ok { color: var(--ok); } .pace.warn { color: var(--warn); } .pace.bad { color: var(--bad); }
 
-.core-gauge { display: flex; flex-direction: column; align-items: center; }
-.core-gauge .core-grid { height: 112px; width: 112px; display: grid; gap: 3px; align-content: center; justify-content: center; }
-.core-gauge .core { height: 17px; border-radius: 2px; }
+.core-gauge .core-grid { height: 60px; display: grid; gap: 3px; align-content: center; justify-content: start; }
+.core-gauge .core { height: 12px; border-radius: 2px; }
 .donut .dv-xs { font-size: 11px; }
+.hardware-gauge { min-width: 0; display: grid; grid-template-rows: 20px 60px; gap: 8px; padding-inline: 16px; }
+.hardware-gauge + .hardware-gauge { border-left: 1px solid var(--line); }
+.hardware-heading { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.hardware-heading svg { flex: 0 0 auto; }
+.hardware-heading small { font-size: 10px; margin-left: auto; }
+.thermometer-pair { display: grid; }
+.thermometer { display: grid; grid-template-columns: 14px 26px minmax(0, 1fr); align-items: center; gap: 6px; }
+.hardware-reading { font-size: 18px; font-weight: 600; white-space: nowrap; }
+.hardware-reading small { font-size: 11px; color: var(--muted); font-weight: 400; margin-left: 4px; }
+.hardware-tag { font-size: 11px; color: var(--muted); }
+.power-reading { display: flex; align-items: center; font-size: 28px; font-weight: 600; gap: 6px; }
+.power-reading small { font-size: 13px; color: var(--muted); font-weight: 400; }
+.gauge-readings { margin: 0; width: 100%; display: grid; }
+.gauge-readings > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.gauge-readings dt { font-size: 11px; color: var(--muted); }
+.gauge-readings dd { margin: 0; display: flex; align-items: baseline; gap: 4px; font-size: 18px; font-weight: 600; white-space: nowrap; }
+.gauge-readings small { font-size: 10px; color: var(--muted); font-weight: 400; }
 
 .stats-line { display: flex; align-items: center; justify-content: center; gap: 28px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .stats-line h2 { font-size: 15px; margin: 0; }
@@ -785,3 +801,56 @@ table.cost td small { display: block; margin-left: 0; }
 .logo { vertical-align: -5px; margin-right: 8px; }
 .traffic-wrap { display: flex; align-items: flex-end; justify-content: center; gap: 12px; }
 .reset-stats { padding: 4px; line-height: 0; margin-bottom: 1px; }
+
+.catalog-rail { min-width: 0; }
+.catalog-rail .railhead { display: grid; gap: 12px; }
+.catalog-rail h2 { margin: 0; font-size: 18px; }
+.catalog-rail label, .catalog-form label, .recipe-filters label { display: grid; gap: 4px; min-width: 0; }
+.catalog-rail .row { flex-wrap: wrap; }
+.catalog-item .name { text-align: left; white-space: normal; }
+.catalog-item .imeta { flex-wrap: wrap; }
+.catalog-expanded { margin-top: 12px; display: grid; gap: 8px; }
+.catalog-expanded p { margin: 0; }
+.catalog-instance { padding: 12px 0; border-top: 1px solid var(--line); }
+.catalog-instance .acts { flex-wrap: wrap; }
+.catalog-subtitle { margin: 16px; font-size: 14px; color: var(--muted); }
+.artifact-name { overflow-wrap: anywhere; word-break: break-word; }
+.virtual-folders .row { align-items: end; gap: 8px; flex-wrap: wrap; }
+.folder-move { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); }
+.folder-move select { width: auto; max-width: 100%; }
+.catalog-form { display: grid; gap: 16px; }
+.launch-details { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; }
+.launch-details dt { color: var(--muted); }
+.launch-details dd { margin: 0; overflow-wrap: anywhere; }
+.recipe-page { max-width: 1280px; margin: auto; }
+.recipe-page > .row { flex-wrap: wrap; }
+.recipe-filters { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 16px; margin: 24px 0; }
+.recipe-book { display: grid; gap: 12px; }
+.recipe-book-row { display: block; min-width: 0; }
+.recipe-book-row h2 { margin: 0; font-size: 18px; }
+.recipe-book-row > .row, .recipe-tools { flex-wrap: wrap; gap: 8px; }
+.recipe-tools { margin-top: 16px; }
+.mapwrap > .catalog-rail { border: 0; margin-top: 16px; max-height: none; }
+.modal:has(.editor) { width: min(1000px, calc(100vw - 32px)); max-width: none; }
+@media (max-width: 767px) {
+  .recipe-filters { grid-template-columns: 1fr; }
+  .virtual-folders .row > label { flex-basis: 100%; }
+  .catalog-item .row > .name { flex-basis: 100%; }
+  .recipe-page { padding: 16px; }
+  .launch-details { grid-template-columns: 1fr; gap: 4px; }
+  .launch-details dd { margin-bottom: 8px; }
+}
+
+body:has(.catalog-rail), body:has(.recipe-page) { min-width: 0; }
+body:has(.catalog-rail) header, body:has(.recipe-page) header { flex-wrap: wrap; height: auto; min-height: 52px; padding-block: 10px; row-gap: 8px; }
+body:has(.catalog-rail) .brand, body:has(.recipe-page) .brand { max-width: 100%; }
+@media (max-width: 767px) {
+  .list-view { grid-template-columns: minmax(0, 1fr); }
+  body:has(.catalog-rail) main, body:has(.recipe-page) main { padding: 12px; }
+  body:has(.catalog-rail) .brand-gpu, body:has(.recipe-page) .brand-gpu { display: none; }
+  .catalog-rail, .recipe-page, .catalog-rail + .panel { width: 100%; min-width: 0; }
+  .catalog-rail .grow, .recipe-page .grow { min-width: 0; }
+  .catalog-rail .folder-move, .recipe-page .folder-move { display: grid; width: 100%; }
+  .recipe-page { padding: 0; }
+}
+.modal:has(.recipe-config) { width: min(1000px, calc(100vw - 32px)); max-width: none; }

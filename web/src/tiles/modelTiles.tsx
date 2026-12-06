@@ -34,22 +34,24 @@ function throughput(kind: 'prefill' | 'decode', title: string, accent: boolean):
       const aggregate = num(live, `${kind}_tps`)
       const windowRate = num(live, `${kind}_tps_avg`)
       const requestRate = num(live, `${kind}_tps_req`)
+      const liveDecode = kind === 'decode' && live?.decode_rate_source != null
+      const rateLabel = liveDecode ? 'Live decode (including thinking)' : 'Completed-token rate'
       const useWindow = windowRate != null && windowRate > 0
-      const displayRate = useWindow ? windowRate : requestRate
-      const displayLabel = useWindow
+      const displayRate = liveDecode ? aggregate : useWindow ? windowRate : requestRate
+      const displayLabel = liveDecode ? rateLabel : useWindow
         ? `Completed-token aggregate, last ${live?.window_s ?? 60} s`
         : 'Mean per completed request'
       return (
         <>
           <Hero label={displayLabel} value={tps(displayRate)} unit="tok/s" accent={accent} />
           <div className="metrics">
-            <Metric label="Completed-token rate" value={tps(aggregate)} unit="tok/s" />
+            <Metric label={rateLabel} value={tps(aggregate)} unit="tok/s" />
             <Metric label="Per-request mean" value={tps(requestRate)} unit="tok/s" />
             <Metric label={kind === 'prefill' ? 'Tokens read' : 'Tokens written'} value={fmtNum(num(live, total))} />
           </div>
           <div className="chart-wrap">
             <Chart marks={marks} times={h.map((s) => s.t)} height={90} fmt={(v) => fmtNum(v)}
-              series={[{ label: 'Completed-token rate', values: col(h, name, `${kind}_tps`) }, { label: '60s aggregate', values: col(h, name, `${kind}_tps_avg`) }]} />
+              series={[{ label: rateLabel, values: col(h, name, `${kind}_tps`) }, { label: '60s aggregate', values: col(h, name, `${kind}_tps_avg`) }]} />
           </div>
         </>
       )

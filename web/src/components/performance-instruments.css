@@ -1,0 +1,51 @@
+/* Hallmark · component: upper performance instruments · theme: existing DGX-kit */
+.hardware-instruments.gauges { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: center; gap: 32px clamp(24px, 3.5vw, 52px); }
+.hardware-instruments .hardware-gauge { border: none !important; }
+.system .hardware-gauge.load-instrument, .system .hardware-gauge.network-instrument, .system .hardware-gauge.clock-instrument, .system .hardware-gauge.cores-instrument,
+.load-instrument, .network-instrument, .clock-instrument, .cores-instrument { display: grid; grid-template-rows: 18px 110px; gap: 12px; justify-items: center; padding: 0; height: 140px; min-width: 0; }
+.instrument-label { color: var(--muted); font-size: 13px; font-weight: 500; line-height: 18px; }
+.load-instrument { width: 150px; }
+.load-dial { display: block; overflow: visible; }
+.load-arc { transition: stroke-dasharray 320ms cubic-bezier(.2,.7,.2,1); }
+.load-gradient, .load-device { --load-color: var(--thermo-green); }
+.load-gradient[data-tone="warm"], .load-device[data-tone="warm"] { --load-color: var(--thermo-amber); }
+.load-gradient[data-tone="hot"], .load-device[data-tone="hot"] { --load-color: var(--thermo-red); }
+.load-gradient[data-tone="unknown"], .load-device[data-tone="unknown"] { --load-color: var(--muted); }
+.load-device { font: 11px var(--font); fill: var(--load-color); }
+.load-number { fill: var(--text); font: 500 var(--instrument-number-compact) var(--font); font-variant-numeric: tabular-nums; }
+.load-unit { fill: var(--muted); font-size: 12px; }
+.network-instrument, .clock-instrument { width: 144px; max-width: 100%; }
+.network-readings { display: grid; align-content: center; gap: 18px; }
+.network-reading { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.network-arrow { color: var(--accent); opacity: .35; }
+.network-reading[data-active="true"] .network-arrow { opacity: 1; }
+.network-number { color: var(--text); font-size: var(--instrument-number-main); font-weight: 500; font-variant-numeric: tabular-nums; }
+.network-number small { color: var(--muted); font-size: 12px; font-weight: 400; margin-left: 4px; }
+.network-reading[data-active="true"] .network-up { animation: network-transmit 1.8s linear infinite; }
+.network-reading[data-active="true"] .network-down { animation: network-receive 1.8s linear infinite; }
+@keyframes network-transmit { 0% { transform: translateY(3px); opacity: .4; } 50% { opacity: 1; } 100% { transform: translateY(-3px); opacity: .4; } }
+@keyframes network-receive { 0% { transform: translateY(-3px); opacity: .4; } 50% { opacity: 1; } 100% { transform: translateY(3px); opacity: .4; } }
+.cores-instrument { width: 150px; max-width: 100%; }
+.core-sticks { width: 100%; height: 110px; padding: 25px 0; display: grid; grid-template-columns: repeat(var(--core-count), minmax(0,1fr)); gap: 3px; align-items: end; }
+.core-lane { height: 60px; position: relative; border-bottom: 1px solid var(--track); }
+.core-stick { display: block; height: 100%; width: 100%; border-radius: 2px; transform-origin: bottom; --core-color: var(--thermo-green); background: linear-gradient(to top, color-mix(in srgb, var(--core-color) 35%, transparent), color-mix(in srgb, var(--core-color) 75%, transparent) 55%, color-mix(in srgb, var(--core-color) 80%, white)); opacity: .8; transition: transform 320ms cubic-bezier(.2,.7,.2,1); }
+.core-stick[data-tone="warm"] { --core-color: var(--thermo-amber); }
+.core-stick[data-tone="hot"] { --core-color: var(--thermo-red); }
+.core-empty { grid-column: 1/-1; align-self: center; color: var(--muted); }
+.clock-readings { width: 100%; display: grid; align-content: center; gap: 10px; }
+.clock-reading { --clock-color: var(--text); --clock-signal: var(--accent); }
+.clock-reading[data-state="idle"], .clock-reading[data-state="unknown"] { --clock-color: var(--muted); --clock-signal: var(--muted); }
+.clock-reading[data-state="watch"] { --clock-color: var(--thermo-amber); --clock-signal: var(--thermo-amber); }
+.clock-reading[data-state="reduced"] { --clock-color: var(--thermo-red); --clock-signal: var(--thermo-red); }
+.clock-value-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.clock-value-row>span { font-size: 12px; color: var(--muted); }
+.clock-value-row strong { display: flex; align-items: baseline; gap: 4px; color: var(--clock-color); font-size: var(--instrument-number-main); font-weight: 500; font-variant-numeric: tabular-nums; }
+.clock-value-row small { font-size: 12px; font-weight: 400; color: var(--muted); }
+.clock-signal { display: block; width: 100%; height: 14px; }
+.clock-signal polyline { fill: none; stroke: var(--clock-signal); stroke-width: 1.35; stroke-linecap: round; stroke-linejoin: round; }
+.system[data-motion="paused"] .network-arrow { animation-play-state: paused; }
+.system[data-motion="paused"] .load-arc, .system[data-motion="paused"] .core-stick { transition: none; }
+@media (prefers-reduced-motion: reduce) { .network-arrow { animation: none !important; } .load-arc, .core-stick { transition: none; } }
+@media (max-width: 1100px) { .hardware-instruments.gauges { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); justify-items: center; } }
+@media (max-width: 620px) { .hardware-instruments.gauges { grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 16px; } }
+@media (max-width: 360px) { .hardware-instruments.gauges { grid-template-columns: minmax(0,1fr); } }

@@ -37,8 +37,9 @@ def test_a_ggufs_header_gives_the_models_shape(tmp_path):
     c = read_config(f)
     assert (c["num_hidden_layers"], c["hidden_size"], c["num_attention_heads"], c["num_key_value_heads"], c["head_dim"],
             c["max_position_embeddings"]) == (12, 2048, 8, 2, 256, 65536)
-    # of 12 layers, 4 are full attention; the last 3 share KV, which drops the one among them (layer 11)
-    assert kv_bytes_per_token(c, "auto") == 2 * 3 * 2 * 256 * 2
+    # Three shared layers store no KV. The remaining three full and six sliding layers
+    # are budgeted for full history when no sliding-window length is available.
+    assert kv_bytes_per_token(c, "auto") == 2 * (3 + 6) * 2 * 256 * 2
     assert read_config(tmp_path / "missing.gguf") == {}
     (tmp_path / "bad.gguf").write_bytes(b"nope")
     assert read_config(tmp_path / "bad.gguf") == {}

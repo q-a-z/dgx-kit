@@ -6,6 +6,38 @@ from dgxkit.collectors.system import SystemCollector, parse_diskstats
 ROOT = Path(__file__).parent / "fixtures" / "root"
 
 
+def test_cpu_maximum_frequencies_keep_distinct_core_clusters(tmp_path):
+    import shutil
+
+    shutil.copytree(ROOT, tmp_path, dirs_exist_ok=True)
+    for cpu, value in [('cpu0', '2808000'), ('cpu1', '3900000'), ('cpu2', 'unavailable')]:
+        path = tmp_path / 'sys/devices/system/cpu' / cpu / 'cpufreq'
+        path.mkdir(parents=True, exist_ok=True)
+        (path / 'cpuinfo_max_freq').write_text(value)
+    assert SystemCollector(str(tmp_path)).sample()['cpu_freq_max_mhz'] == {'cpu0': 2808, 'cpu1': 3900}
+
+
+def test_cpu_thermal_zones_are_reported_without_hwmon(tmp_path):
+    import shutil
+
+    shutil.copytree(ROOT, tmp_path, dirs_exist_ok=True)
+    zones = tmp_path / 'sys/class/thermal'
+    for name, kind, value in [('thermal_zone0', 'acpitz', '69500'),
+                              ('thermal_zone1', 'acpitz', '58500'),
+                              ('thermal_zone2', 'acpitz', 'bad'),
+                              ('thermal_zone3', 'acpitz', '999999'),
+                              ('thermal_zone4', 'other', '40000')]:
+        zone = zones / name
+        zone.mkdir(parents=True)
+        (zone / 'type').write_text(kind)
+        (zone / 'temp').write_text(value)
+    sensors = SystemCollector(str(tmp_path)).sample()['sensors']
+    assert sensors == [
+        {'chip': 'acpitz', 'label': 'thermal_zone0', 'unit': 'C', 'value': 69.5},
+        {'chip': 'acpitz', 'label': 'thermal_zone1', 'unit': 'C', 'value': 58.5},
+    ]
+
+
 def test_system_first_sample_has_memory():
     s = SystemCollector(str(ROOT)).sample()
     assert s["memory"]["total_bytes"] == 127535852 * 1024

@@ -1,5 +1,8 @@
 /** A small stroke icon set, so every action reads the same wherever it sits. */
 const PATHS: Record<string, string> = {
+  folder: 'M1.5 4h5l1.5 2h6.5v7h-13z',
+  grid: 'M2 2h4v4H2zM10 2h4v4h-4zM2 10h4v4H2zM10 10h4v4h-4z',
+  bolt: 'M9.5 1.5 3.5 9h4l-1 5.5 6-7.5h-4z',
   restart: 'M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3',
   stop: 'M4.5 4.5h7v7h-7z',
   pause: 'M5.5 4v8M10.5 4v8',

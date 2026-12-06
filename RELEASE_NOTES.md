@@ -2,6 +2,36 @@
 
 Newest first. Every commit adds its entry here.
 
+## 0.2.0 — 2026-12-06
+
+### Added
+
+- Model-first catalog: choose a model, then select a recipe for a supported engine. Compatibility results distinguish unsupported configurations, missing recipes and unreviewed runtime combinations.
+- Compact recipe cards, a dedicated recipe editor, independent virtual folders for models and recipes, and the automatic Active folder.
+- Shared ARM64 inference-runtime integration with engine-specific entrypoints and persistent cache paths. Image-specific compatibility manifests cover reviewed model formats, architectures, draft methods and managed topologies.
+- MTP configuration for supported vLLM, SGLang, TensorRT-LLM and Velo paths, including checkpoint-head detection and the TensorRT-LLM Qwen4-MoE alias patch.
+- Separate Head and Worker log tabs with independent scroll positions, follow-tail behavior and keyboard navigation. The original combined-log API remains available.
+- A source patch and build helpers for Velo thermal control using measured, median-filtered sensor temperatures without forecast lookahead. Existing thresholds remain unchanged; applying a different runtime image requires an explicit model restart.
+
+### Improved
+
+- Hardware counters use dynamic temperature, power, load, clock, network and per-core indicators. CPU temperature comes from ACPI zones, and clock indicators account for frequency reduction under load.
+- Memory planning accounts for hybrid/recurrent states, draft KV, FP8 storage details, engine reserves and concurrent sequences. Estimates expose their assumptions and incomplete metadata.
+- Velo decode metrics remain visible during generation, including thinking. Idle and stale generation samples are handled separately.
+- Cached catalog/folder data remains available when returning to the dashboard. Polling reads are shared and pending refreshes do not overlap.
+
+### Fixed
+
+- Preserve raw recipe fields and history during edits; hydrate model metadata before compatibility and readiness checks.
+- Use explicit image selections and correct shared-runtime entrypoints/cache mounts instead of silently substituting an incompatible engine path.
+- Preserve Flare cluster peer/core mounts, preflight checks and remote gateway node routing accumulated since 0.1.51.
+
+### Verification and runtime availability
+
+- 425 Python tests pass. Frontend type checking, production build and local fixture browser checks cover the catalog and independent log tabs.
+- Bundled inference-image digests describe locally distributed builds. The controller release archive does not contain those images or model weights; each participating node needs the selected image locally or through an accessible registry.
+- Compatibility and packaging checks do not certify GPU inference performance or stability. No model restarts, inference requests or benchmarks were performed to prepare this controller release.
+
 ## 0.1.52
 
 ### Fixed

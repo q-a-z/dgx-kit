@@ -8,7 +8,7 @@ import os
 import shlex
 import shutil
 import time
-from dataclasses import asdict, fields
+from dataclasses import asdict, fields, replace
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
@@ -20,11 +20,11 @@ from . import cluster, quickcheck
 from .benchmarks import TESTS as _ALL
 from .options import apply_text, to_text
 from .paths import expand_home
-from .control import DockerRunner, check_start, engine_command, gguf_path, model_dir, pick_port, weights_path
+from .control import DockerRunner, check_start, engine_command, gguf_path, model_dir, pick_port, weights_path, draft_path, extra_tokens
 from .engines import adapter_for
 from .recipes import Recipe, inspect_repo
 from .store import NAME
-from .sizing import plan
+from .sizing import plan, Plan
 from .discover import container_models, discover
 from .library import recipe_from_folder, scan
 from .templates import Templates, apply
@@ -53,7 +53,9 @@ def total_bytes(s) -> int | None:
 
 
 def ensure_config(s, r: Recipe) -> None:
-    """A GGUF comes without a config.json: take the model's shape from the file's own header."""
+    """Use local checkpoint metadata, or the GGUF header for a GGUF file."""
+    from .model_metadata import hydrate_recipe
+    hydrate_recipe(r, s.models_root)
     if r.config or not r.gguf_file:
         return
     from .gguf import read_config
@@ -69,7 +71,7 @@ DEFAULT_CONTEXT = 32768  # what a model gets when nobody asked for a context: en
 def plan_for(s, r: Recipe, extra_free: int = 0):
     if r.engine == "velogb10":
         ensure_config(s, r)
-        from .sizing import Plan, text_config
+        from .sizing import text_config
         model_max = text_config(r.config).get("max_position_embeddings")
         context = r.max_context or model_max or DEFAULT_CONTEXT
         lanes = max(1, int(r.min_concurrency))
@@ -82,7 +84,6 @@ def plan_for(s, r: Recipe, extra_free: int = 0):
         package = Path(weights_path(r, s.models_root))
         size = r.weights_bytes or (package.stat().st_size if package.is_file() else 0)
         ok = package.exists()
-        from .sizing import Plan
         return Plan(r.max_context or DEFAULT_CONTEXT, 0, r.kv_cache_bytes or 0,
                     r.min_concurrency, ok, "Flare model path is missing" if not ok else "",
                     total_bytes=size)
@@ -98,12 +99,38 @@ def plan_for(s, r: Recipe, extra_free: int = 0):
         from .sizing import text_config
         model_max = text_config(r.config).get("max_position_embeddings")
         max_context = min(DEFAULT_CONTEXT, model_max) if model_max else DEFAULT_CONTEXT  # a small-context model isn't asked for more than it has
+    from .model_metadata import local_config
+    draft = draft_path(r, s.models_root)
+    draft_config = local_config(draft) if draft else None
+    if draft and not draft_config:
+        return Plan(max_context or DEFAULT_CONTEXT, 0, 0, 0., False,
+                    "draft cache metadata is missing; inspect the local draft config before launch")
+    flags = extra_tokens(r.extra_args)
+    def option(name, default):
+        for i, flag in enumerate(flags):
+            if flag == name:
+                return flags[i + 1]
+            if flag.startswith(name + "="):
+                return flag.split("=", 1)[1]
+        return default
+    state_pool = option("--max-mamba-cache-size", None)
+    draft_dtype = option("--speculative-draft-kv-cache-dtype", "bf16")
     # Tensor parallelism splits the weights, so each node holds its share of them.
-    return plan(r.config, (r.weights_bytes + r.draft_weights_bytes) // cluster.size(r), available_bytes(s) + max(0, extra_free),
+    p = plan(r.config, (r.weights_bytes + r.draft_weights_bytes) // cluster.size(r), available_bytes(s) + max(0, extra_free),
                 kv_dtype=r.kv_cache_dtype, max_context=max_context, min_context=r.min_context,
                 min_concurrency=r.min_concurrency, kv_cache_bytes=r.kv_cache_bytes, total_bytes=total_bytes(s),
                 cap_pool=not r.fill_memory, tensor_parallel_size=cluster.size(r),
-                reserve_bytes=r.memory_reserve_bytes if r.memory_reserve_bytes is not None else 8 * 2**30)
+                reserve_bytes=r.memory_reserve_bytes if r.memory_reserve_bytes is not None else 8 * 2**30,
+                engine=r.engine, draft_config=draft_config, draft_method=r.draft_method,
+                num_speculative_tokens=r.num_speculative_tokens, draft_kv_dtype=draft_dtype,
+                draft_tensor_parallel_size=int((r.speculative_extra or {}).get("draft_tensor_parallel_size") or 1),
+                state_pool_size=int(state_pool) if state_pool is not None else None,
+                conv_dtype=option("--mamba-cache-dtype", None),
+                ssm_dtype=option("--mamba-ssm-cache-dtype", None))
+    if p.fits and ((r.max_context and p.context_tokens != r.max_context) or p.concurrency < r.min_concurrency):
+        p.fits = False
+        p.reason = "not enough memory for the requested context and concurrency"
+    return p
 
 
 def plan_memory_required(r: Recipe, p) -> int:
@@ -149,12 +176,18 @@ def make_adapter(s, engine: str, port: int):
 def watch(s, name: str, engine: str, port: int, meta: dict) -> None:
     """Feed a running model's live stats into the sampler."""
     adapter = make_adapter(s, engine, port)
+    if engine == "velogb10":
+        from .engines.velo_live import VeloLiveCounter
+        adapter.live_decode_reader = VeloLiveCounter(s.runner, name, port)
     adapter.static = dict(meta)
     s.sampler.add_engine(name, adapter, check_health=True)
 
 
 async def quick_after_up(s, name: str) -> None:
     """A model DGX-kit just started has answered for the first time: take the ten-second speed check."""
+    if os.environ.get("DGXKIT_START_CHECKS", "1") == "0":
+        s.quick_pending.discard(name)
+        return
     if name not in s.quick_pending:  # not a start we made: a model that was already serving people
         return
     s.quick_pending.discard(name)
@@ -194,7 +227,10 @@ def published(s, running: dict) -> dict[str, int]:
         if c["state"] != "running" or live.get("port") != c["port"] or not (live.get("up") or live.get("was_up")):
             continue
         try:
-            if s.store.get(name).publish:
+            from .api_catalog import organization
+            preserved = organization(s).publication(c.get('id', ''))
+            publish = s.store.get(name).publish if preserved is None else preserved
+            if publish:
                 out[name] = c["port"]
         except (FileNotFoundError, ValueError):
             continue  # a container whose settings were removed
@@ -372,9 +408,9 @@ async def edit_model(name: str, body: dict, request: Request):
     if not _exists(s, name):
         raise HTTPException(404)
     # The page never receives the model's config, so what it sends back mustn't erase it.
-    old = s.store.get(name)
-    r = recipe_from({"config": old.config, "cluster": old.cluster,
-                     "memory_reserve_bytes": old.memory_reserve_bytes, **body, "name": name})
+    from .api_catalog import preserve_publication
+    preserve_publication(s, name)
+    r = recipe_from({**s.store.raw(name), **body, "name": name})
     if body.get("options") is not None and r.engine == "vllm":
         try:
             r = apply_text(r, body["options"])
@@ -415,6 +451,8 @@ async def rename_model(name: str, body: RenameBody, request: Request):
     if c:  # a stopped container that still carries the old name: clear it
         await asyncio.to_thread(s.runner.stop, name)
     s.store.rename(name, new)
+    from .api_catalog import organization
+    organization(s).rename_item("recipes", name, new)
     quick = Path(s.state_dir) / "quick"
     if (quick / f"{name}.json").exists():
         (quick / f"{name}.json").replace(quick / f"{new}.json")
@@ -442,6 +480,8 @@ async def versions(name: str, request: Request):
 @router.post("/models/{name}/restore/{version}")
 async def restore(name: str, version: str, request: Request):
     s = svc(request)
+    from .api_catalog import preserve_publication
+    preserve_publication(s, name)
     try:
         r = s.store.restore(name, version)
     except ValueError as e:
@@ -485,6 +525,9 @@ def image_to_use(s, r: Recipe) -> str:
 async def _start_model(s, name: str, cancelled: asyncio.Event) -> dict:
     r = s.store.get(name)
     r.image = image_to_use(s, r)
+    from .api_catalog import require_compatible
+    require_compatible(s, r)
+    recipe_snapshot = s.store.raw(name)
     p = plan_for(s, r)
     check = check_start(r, p, s.models_root, s.images.is_ready(r.image))
     if not check.ok:
@@ -522,9 +565,12 @@ async def _start_model(s, name: str, cancelled: asyncio.Event) -> dict:
                 "max_concurrency": p.concurrency, "port": port}
         if cancelled.is_set():
             raise HTTPException(409, {"problems": ["start cancelled by Stop"]})
+        if s.store.raw(name) != recipe_snapshot:
+            raise HTTPException(409, "Recipe changed during startup. Refresh the selection.")
         await asyncio.to_thread(s.runner.start, r, cmd, port, s.models_root, meta)
         watch(s, name, r.engine, port, meta)
-        s.quick_pending.add(name)
+        if os.environ.get("DGXKIT_START_CHECKS", "1") != "0":
+            s.quick_pending.add(name)
         s.log("start", f"{name} on port {port}")
     await sync_gateway(s)
     return {"port": port, "plan": asdict(p), "command": cmd}
@@ -593,6 +639,12 @@ async def start(name: str, request: Request):
         raise HTTPException(409, {"problems": ["model is already starting"]})
     r = s.store.get(name)
     image = image_to_use(s, r)
+    from .api_catalog import require_compatible, fingerprint
+    from .catalog import model_id
+    require_compatible(s, replace(r, image=image))
+    selection = getattr(request.state, "catalog_selection", None)
+    if selection and selection != (model_id(r, s.models_root), fingerprint(s.store.raw(name))):
+        raise HTTPException(409, "Recipe changed. Refresh the selection.")
     cancelled = s.starting[name] = asyncio.Event()
     background = False
     try:
@@ -753,6 +805,10 @@ async def set_publish(name: str, body: PublishBody, request: Request):
     if not _exists(s, name):
         raise HTTPException(404)
     r = s.store.get(name)
+    from .api_catalog import organization
+    current = s.runner.status().get(name, {})
+    if current.get('id'):
+        organization(s).publication(current['id'], clear=True)
     if r.publish != body.publish:
         r.publish = body.publish
         s.store.save(r)
@@ -799,11 +855,17 @@ async def stop(name: str, request: Request):
 
 
 @router.get("/models/{name}/logs")
-async def logs(name: str, request: Request, tail: int = 200):
+async def logs(name: str, request: Request, tail: int = 200, separate: bool = False):
     s = svc(request)
     tail = min(tail, 5000)
     head = await asyncio.to_thread(s.runner.logs, name, tail)
     ranks = await cluster_logs(s, name, tail)
+    if separate:
+        return {"streams": [
+            {"id": "head", "label": "Head", "logs": head},
+            *({"id": rank, "label": rank.replace("rank ", "Worker ", 1), "logs": log}
+              for rank, log in ranks.items()),
+        ]}
     return {"logs": head + "".join(f"\n--- {rank} ---\n{log}" for rank, log in ranks.items())}
 
 
@@ -868,8 +930,8 @@ async def delete(name: str, request: Request):
     s = svc(request)
     if not _exists(s, name):
         raise HTTPException(404)
-    if name in s.starting or name in s.stopping:
-        raise HTTPException(409, {"problems": ["finish starting or stopping this model before deleting its recipe"]})
+    from .api_catalog import require_idle
+    require_idle(s, name)
     if name in s.runner.status() or name in s.stop_failures or cluster.is_cluster(s.store.get(name)):
         await stop(name, request)
         s.sampler.remove_engine(name)
@@ -1293,6 +1355,8 @@ async def apply_template(name: str, template: str, request: Request):
     s = svc(request)
     if not _exists(s, name):
         raise HTTPException(404)
+    from .api_catalog import preserve_publication
+    preserve_publication(s, name)
     r = apply(s.store.get(name), templates(request).get(template))
     s.store.save(r)
     s.log("template", f"applied {template} to {name}")

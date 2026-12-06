@@ -1,0 +1,16 @@
+.kv-calculator { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 6px; }
+.kv-calculator > b { font-size: 13px; }
+.kv-calculator p { margin: 8px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+.kv-calculator-values { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 20px; margin-top: 8px; font-size: 12px; }
+.kv-calculator-values strong { font-size: 18px; font-variant-numeric: tabular-nums; }
+.kv-calculator .row { margin-top: 12px; flex-wrap: wrap; }
+
+.kv-memory-nodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px; margin-top: 12px; }
+.kv-memory-node { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 6px; }
+.kv-memory-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-size: 12px; }
+.kv-fit { color: var(--ok); }
+.kv-no-fit { color: var(--bad); }
+.kv-memory-node dl { display: grid; gap: 6px; margin: 12px 0 0; font-size: 12px; }
+.kv-memory-node dl > div { display: flex; justify-content: space-between; gap: 12px; }
+.kv-memory-node dt { color: var(--muted); }
+.kv-memory-node dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }

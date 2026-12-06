@@ -377,6 +377,96 @@ For a script, `DGXKIT_INSTALL_YES=yes`, `DGXKIT_INSTALL_REMOVE_MODELS` and `DGXK
 
 ---
 
+## Models, recipes and virtual folders
+
+The model list groups launch recipes by their weight artifact. A model can have
+several recipes for different engines, drafts or node layouts. Quantizations,
+revisions and selected GGUF files remain distinct. Models found on disk are
+visible before a recipe is created.
+
+Start opens an engine and recipe chooser. Only recipes covered by the selected
+image's capability manifest can launch. Compatibility and readiness are separate:
+missing weights, images or memory do not mean the engine cannot support the model.
+Unknown combinations remain editable in Recipes, with an explanation, and are
+blocked from launching until their capability data is reviewed. The initial
+manifest is conservative; it does not certify every engine/image combination.
+
+The Recipes section provides creation, editing, duplication, renaming, deletion
+and version history. Complete configuration exposes advanced settings as JSON.
+Saving applies on the next explicit Start; an existing instance keeps its
+publication setting until explicitly changed. Active recipes cannot be renamed
+or deleted. Existing recipe names, YAML files and version history are retained,
+including unfamiliar YAML fields.
+
+Models and Recipes have separate, top-level virtual folders; subfolders are not
+supported. Under the memory map, use the folder strip to filter the compact model
+catalog. Drag a model (or Ctrl/Cmd/Shift-select several) onto a folder or Unfiled.
+Move to folder provides the keyboard alternative; Undo move restores assignments.
+Create and rename folders inline, or delete a grouping to return its items
+to Unfiled. Models show only name, quantization, weight format and disk size;
+select a model to choose a compatible launch recipe or open its details.
+Existing nested folders appear at the top level with their IDs and assignments
+preserved; duplicate names get a numeric suffix. This metadata normalization is
+saved on the next folder mutation.
+These operations change `organization.json` in the controller state directory;
+weight files and recipe files stay in place.
+
+Set `DGXKIT_START_CHECKS=0` on the controller to disable its automatic startup
+speed check. Both GX10 controllers use this setting; starting a model does not
+implicitly run that check.
+
+
+Native MTP in the pinned universal image is available through reviewed vLLM,
+SGLang and TensorRT-LLM launch paths. The target checkpoint must contain the
+complete MTP head; a config flag or decoder layer alone does not establish that.
+Use a separate recipe with `draft_method: mtp` and no external draft path/repo.
+SGLang uses NEXTN, the target path, top-k 1 and `num_speculative_tokens - 1`
+proposal steps; its token count includes the verification anchor. TensorRT-LLM
+uses `MTPDecodingConfig.max_draft_len` for the configured proposal count and
+infers the trained MTP layer count from the checkpoint. Its generated JSON/YAML
+options file is prepared in the engine cache only on an explicit Start; recipe
+previews do not write it. Conflicting custom config/speculative flags and vLLM
+`speculative_extra` fields are rejected for these native MTP adapters.
+
+The current universal runtime also normalizes the Qwen4-MoE alias in TensorRT-LLM
+to its Qwen4Exp config, model registry and HF mapper. Capability rules remain
+specific to each reviewed image digest: saved recipes pinned to the previous
+image retain their earlier launch paths and are not rewritten.
+
+Local verification instructions are in
+[the catalog verification guide](docs/operations/model-catalog-verification.md).
+
+## Shared inference runtime
+
+In a model's engine image selector, the shared ARM64 runtime is available for
+vLLM, SGLang, llama.cpp, TensorRT-LLM, TensorFold, VeloGB10 and Flare. Its pinned image is
+`dgx-kit/inference@sha256:469f428c54bd2307705239d8856f5babfeaaa26f63bb432176a478817bada246`
+(the consolidated Qwen4 build, including the TensorRT-LLM alias patch). This locally distributed image must be present on
+every participating node. A locally cached image can be used without a registry pull.
+
+Select this image in the recipe to use its engine-specific launchers. Existing
+image selections and engine defaults are preserved. Saving a recipe applies its
+image on the next explicit Start. The shared runtime contains newer engines, so
+review version-specific extra arguments before starting an existing recipe.
+The image includes the Qwen4 vLLM model aliases, draft hooks and private
+FlashInfer kernels, plus the matching SGLang Rust cache binding and TileLang
+shared-cache fix. The controller adds the private kernel path only for vLLM.
+TandemEngine has no adapter in this controller.
+
+The rebuilt image was checked through GPU-isolated imports and CLI entrypoints.
+These checks do not qualify inference performance or model behavior.
+
+The runtime runs as UID/GID 1000 and mounts a separate persistent directory per
+engine at `/cache`. By default these are under
+`/home/q/.cache/dgx-kit-universal`. Set `DGXKIT_SHARED_CACHE_DIR` on the controller
+to an absolute host path to relocate them. The controller needs that path visible
+at the same location inside its own container. Local directory preparation runs
+as root or UID 1000, and peer preparation uses the recipe's SSH account. Use a
+UID 1000 SSH account with write access to the cache parent on each peer.
+Velo TP workers use the same `/cache` layout as the head on their own node.
+JIT and Velo shard caches persist across container restarts. Model weights retain
+their existing mounts.
+
 ## For developers
 
 ```
@@ -396,7 +486,7 @@ service reads there is read-only. Build the release package from the last commit
 
 Layout:
 
-- `dgxkit/collectors`: GPU (one NVML session, no `nvidia-smi`), CPU, memory, storage, network. Hardware sensor (`hwmon`, including NVMe temperature) polling is disabled; the API retains an empty `sensors` list for compatibility.
+- `dgxkit/collectors`: GPU (one NVML session, no `nvidia-smi`), CPU, memory, storage, network. CPU/SoC temperatures come from ACPI thermal zones; `hwmon` and NVMe sensor polling remain disabled. The dashboard uses the hottest ACPI zone for its CPU reading.
 - `dgxkit/engines`: metrics parsers for vLLM, SGLang, llama.cpp, Atlas and TensorRT-LLM.
 - `dgxkit/control.py`, `dgxkit/api_models.py`: start, stop, edit, logs, downloads over HTTP. Only containers labelled `dgxkit.model` are touched.
 - `dgxkit/options.py`, `dgxkit/importer.py`: a model's settings as text, and llmctl `.conf` import.

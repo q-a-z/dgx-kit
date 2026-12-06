@@ -33,13 +33,13 @@ def _engine(args: list[str], image: str) -> str | None:
     joined = " ".join(args)
     if any(a.rsplit("/", 1)[-1] == "gb10_inference" for a in args) and "--server" in args:
         return "velogb10"
-    if "sglang.launch_server" in joined or "sglang serve" in joined:
+    if "sglang.launch_server" in joined or "sglang serve" in joined or args[:1] == ["/opt/engines/sglang/launch-server"]:
         return "sglang"
     if any(a.endswith("llama-server") for a in args) or "llama.cpp" in image:
         return "llamacpp"
     if ("atlas" in image or any(a.endswith("/spark") or a == "spark" for a in args[:1])) and "serve" in args:
         return "atlas"
-    if "trtllm-serve" in joined or ("tensorrt-llm" in image and "serve" in args):
+    if "trtllm-serve" in joined or ("tensorrt-llm" in image and "serve" in args) or args[:1] == ["/opt/engines/tensorrt/launch-server"]:
         return "trtllm"
     if any(a.rsplit("/", 1)[-1] in ("tensorfold", "tensorfold-native") for a in args[:1]) or "tensorfold" in image:
         return "tensorfold"
@@ -85,7 +85,7 @@ def parse(args: list[str], image: str = "") -> dict | None:
     elif engine == "sglang":
         model = _opt(args, "--model-path", "--model")
     elif engine == "trtllm":
-        i = next((i for i, a in enumerate(args) if a.endswith("trtllm-serve")), -1)
+        i = next((i for i, a in enumerate(args) if a.endswith("trtllm-serve") or a == "/opt/engines/tensorrt/launch-server"), -1)
         model = args[i + 1] if 0 <= i and i + 1 < len(args) and not args[i + 1].startswith("-") else None
     elif engine == "atlas":
         model = _opt(args, "--model-from-path")

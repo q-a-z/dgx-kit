@@ -1,0 +1,38 @@
+/* Hallmark · component: GPU power · theme: existing DGX-kit · scope: component */
+:root {
+  --power-green: var(--thermo-green, #35e88c);
+  --power-amber: var(--thermo-amber, #ffc43d);
+  --power-red: var(--thermo-red, #ff4b4b);
+  --power-base: #19965d;
+  --power-green-tip: #91ffd0;
+  --power-bolt-track: var(--thermo-track, #272b2c);
+  --power-bolt-outline: var(--thermo-glass, #747d7a);
+}
+.power-instrument, .system .power-gauge.power-instrument {
+  --power-fill-mid: var(--power-green);
+  --power-fill-tip: var(--power-green-tip);
+  --power-outline: var(--power-bolt-outline);
+  display: grid;
+  grid-template-rows: 18px 78px 30px;
+  justify-items: center;
+  gap: 7px;
+  padding: 0 8px;
+  min-width: 90px;
+}
+.power-instrument[data-state="warm"], .system .power-gauge.power-instrument[data-state="warm"] { --power-base: #916817; --power-fill-mid: var(--power-amber); --power-fill-tip: #ffe69c; --power-outline: var(--power-amber); }
+.power-instrument[data-state="hot"], .system .power-gauge.power-instrument[data-state="hot"] { --power-fill-mid: var(--power-amber); --power-fill-tip: var(--power-red); --power-outline: var(--power-red); }
+.power-label { color: var(--muted); font-size: 13px; font-weight: 500; line-height: 18px; }
+.power-bolt-stage { display: grid; place-items: center; height: 78px; }
+.power-bolt { width: 44px; height: 44px; display: block; overflow: visible; }
+.power-bolt-track { fill: var(--power-bolt-track); }
+.power-bolt-outline { stroke: var(--power-outline); }
+.power-bolt-charge { transform-origin: 12px 22px; transform: scaleY(var(--power-level)); transition: transform 320ms cubic-bezier(.2,.7,.2,1); }
+.power-gradient-base { stop-color: var(--power-base); }
+.power-gradient-mid { stop-color: var(--power-fill-mid); }
+.power-gradient-tip { stop-color: var(--power-fill-tip); }
+.power-value-row { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; }
+.power-number { color: var(--text); font-size: var(--instrument-number-main); font-weight: 500; line-height: 30px; font-variant-numeric: tabular-nums; letter-spacing: -.025em; }
+.power-value-row small { color: var(--muted); font-size: 13px; font-weight: 400; }
+.power-instrument[data-state="unknown"] .power-bolt { opacity: .4; }
+.system[data-motion="paused"] .power-bolt-charge { transition: none; }
+@media (prefers-reduced-motion: reduce) { .power-bolt-charge { transition: none; } }

@@ -1,0 +1,36 @@
+# GX10-1 serves the model. GX10-2 stores the weights and runs the second TP rank.
+name: qwen38-flash-next-heretic-velo
+title: Qwen3.8 Flash Next Heretic EXL3 · veloGB10
+repo: jeffpeng3/Qwen3.8-Flash-Next-exl3-3.05bpw-heretic
+revision: 02b86bf19a3fc61412c8542f6f05400d48d0fb33
+engine: velogb10
+image: dgx-kit/velogb10:0.8.1
+quantization: exl3
+path: /home/q/models/.nfs-gx10-2/velogb10/jeffpeng3--Qwen3.8-Flash-Next-exl3-3.05bpw-heretic
+weights_bytes: 86080043075
+draft_method: mtp
+num_speculative_tokens: 7
+kv_cache_dtype: fp8
+max_context: 262144
+min_context: 4096
+min_concurrency: 4
+fill_memory: false
+extra_args:
+- --rdma-dev
+- rocep1s0f1,roceP2p1s0f1
+- --gid-idx
+- '3'
+- --exl3-mtp-k
+- '7'
+notes: >-
+  Based on veloGB10 v0.8.1 QWEN_38_FLASH_NEXT_SETUP.md, TP2 with the pack's
+  built-in MTP at depth 7. Local Heretic EXL3 weights over GX10-2 NFS.
+  User settings are FP8 KV, 262144 context and four concurrent requests.
+  https://github.com/sf-stav/veloGB10/blob/v0.8.1/QWEN_38_FLASH_NEXT_SETUP.md
+cluster:
+  workers:
+  - host: q@192.168.100.11
+    ip: 192.168.100.11
+  node_port: 29500
+  rdma_dev: rocep1s0f1,roceP2p1s0f1
+publish: true

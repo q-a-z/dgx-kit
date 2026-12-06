@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from . import cluster
+from . import cluster, shared_runtime
 from .recipes import Recipe
 from .sizing import Plan
 
@@ -103,11 +103,16 @@ def docker_options(r: Recipe, models_root: str, node_ip: str | None = None, core
     """Volumes, environment and container limits, including what an imported llmctl .conf asked for."""
     d = r.docker or {}
     vols = mounts(r, models_root, core_path)
-    cache_vols, cache_env = jit_caches(r.engine)
+    shared = shared_runtime.uses_shared_runtime(r.image)
+    cache_opts = shared_runtime.cache_options(r.engine) if shared else None
+    cache_vols, cache_env = (cache_opts["volumes"], cache_opts["environment"]) if cache_opts else jit_caches(r.engine)
     vols.update(cache_vols)
+    if r.engine == "trtllm" and (r.draft_method == "mtp" or r.kv_cache_dtype not in (None, "auto")):
+        from .engine_mtp import prepare_trt_options
+        prepare_trt_options(r)
     vols.update(recipe_volumes(r))
     cluster_env = cluster.env(r, node_ip or r.cluster["head_ip"]) if cluster.is_cluster(r) and r.engine != "velogb10" else {}
-    if r.engine == "velogb10" and cluster.is_cluster(r):
+    if r.engine == "velogb10" and cluster.is_cluster(r) and not shared:
         vols["/home/q/.cache/gb10_tp"] = {"bind": "/root/.cache/gb10_tp", "mode": "rw"}
     out = {"volumes": vols, "environment": {**cache_env, **cluster_env, **(r.env or {})} or None}
     if cluster_env or (r.engine in ("velogb10", "flare") and cluster.is_cluster(r)):
@@ -116,6 +121,8 @@ def docker_options(r: Recipe, models_root: str, node_ip: str | None = None, core
     for key in ("mem_limit", "shm_size", "user"):
         if d.get(key):
             out[key] = d[key]
+    if shared and r.engine == "velogb10":
+        out["working_dir"] = "/opt/velogb10"
     if d.get("security_opt"):  # e.g. ["seccomp=unconfined"]: Docker's default profile blocks io_uring
         out["security_opt"] = [str(o) for o in d["security_opt"]]
     return out
@@ -142,6 +149,7 @@ def extra_tokens(lines: list[str]) -> list[str]:
 
 
 def engine_command(r: Recipe, p: Plan, port: int, models_root: str) -> list[str]:
+    shared = shared_runtime.uses_shared_runtime(r.image)
     path = weights_path(r, models_root)
     draft = draft_path(r, models_root)
     if cluster.is_cluster(r) and r.engine not in ("vllm", "velogb10", "flare"):
@@ -159,11 +167,16 @@ def engine_command(r: Recipe, p: Plan, port: int, models_root: str) -> list[str]
             if not all(addresses):
                 raise ValueError("each Velo-Fabric peer needs a fabric IP")
             discovery_wait = (r.cluster or {}).get("discovery_wait")
-            if discovery_wait is not None:
+            if discovery_wait is not None or shared:
                 cmd = ["/opt/velogb10/gb10_inference", "--server", "--model-dir", path,
                        "--model-name", r.name, "--host", "0.0.0.0", "--port", str(port),
                        "--max-seq-len", str(p.context_tokens), "--max-batch", str(max(1, int(p.concurrency))),
-                       "--tp", str(cluster.size(r)), "--discover-wait", str(discovery_wait), "--kv-cache", kv]
+                       "--tp", str(cluster.size(r)), "--kv-cache", kv]
+                if discovery_wait is not None:
+                    cmd += ["--discover-wait", str(discovery_wait)]
+                else:
+                    node_port = int((r.cluster or {}).get("node_port") or 29500)
+                    cmd += ["--nodes", ",".join(f"{address}:{node_port}" for address in addresses)]
             else:
                 node_port = int((r.cluster or {}).get("node_port") or 29500)
                 nodes = ",".join(f"{address}:{node_port}" for address in addresses)
@@ -194,7 +207,10 @@ def engine_command(r: Recipe, p: Plan, port: int, models_root: str) -> list[str]
         cmd = ["vllm", "serve", path, "--served-model-name", r.name,
                "--host", "0.0.0.0", "--port", str(port),
                "--max-model-len", str(p.context_tokens),
-               "--kv-cache-memory-bytes", str(p.kv_bytes)]
+               "--kv-cache-memory-bytes", str(p.cache_bytes),
+               "--max-num-seqs", str(max(1, int(r.min_concurrency)))]
+        if shared:
+            cmd = ["/opt/runtime/bin/python", "-m", "vllm.entrypoints.openai.api_server", "--model", *cmd[2:]]
         util = r.gpu_memory_utilization or p.gpu_fraction
         if util:
             cmd += ["--gpu-memory-utilization", str(util)]
@@ -202,9 +218,11 @@ def engine_command(r: Recipe, p: Plan, port: int, models_root: str) -> list[str]
             cmd += ["--kv-cache-dtype", r.kv_cache_dtype]
         if cluster.is_cluster(r):
             cmd += cluster.head_args(r)
-        if draft:
-            spec = {"method": r.draft_method or "draft_model", "model": draft,
+        if draft or r.draft_method == "mtp":
+            spec = {"method": r.draft_method or "draft_model",
                     "num_speculative_tokens": r.num_speculative_tokens, **(r.speculative_extra or {})}
+            if draft:
+                spec["model"] = draft
             if spec["method"] == "auto":
                 del spec["method"]  # vLLM reads the method from the draft's own config
             cmd += ["--speculative-config", json.dumps(spec)]
@@ -212,11 +230,19 @@ def engine_command(r: Recipe, p: Plan, port: int, models_root: str) -> list[str]
         cmd = ["python3", "-m", "sglang.launch_server", "--model-path", path,
                "--served-model-name", r.name, "--host", "0.0.0.0", "--port", str(port),
                "--context-length", str(p.context_tokens),
-               "--max-total-tokens", str(p.kv_pool_tokens), "--enable-metrics"]
+               "--max-total-tokens", str(p.kv_pool_tokens),
+               "--max-running-requests", str(max(1, int(r.min_concurrency))), "--enable-metrics"]
+        if shared:
+            cmd = ["/opt/engines/sglang/launch-server", *cmd[3:]]
+        if p.state_pool_size and not any(t.split("=", 1)[0] == "--max-mamba-cache-size" for t in extra_tokens(r.extra_args)):
+            cmd += ["--max-mamba-cache-size", str(p.state_pool_size)]
         if r.kv_cache_dtype == "fp8":
             cmd += ["--kv-cache-dtype", "fp8_e4m3"]
-        if draft:
-            cmd += ["--speculative-algorithm", (r.draft_method or "eagle").upper(),
+        if r.draft_method == "mtp":
+            from .engine_mtp import sglang_args
+            cmd += sglang_args(r, path)
+        elif draft:
+            cmd += ["--speculative-algorithm", {"dflash2": "DFLASH", "draft_model": "EAGLE"}.get(r.draft_method, (r.draft_method or "eagle").upper()),
                     "--speculative-draft-model-path", draft,
                     "--speculative-num-draft-tokens", str(r.num_speculative_tokens)]
     elif r.engine == "llamacpp":
@@ -229,6 +255,13 @@ def engine_command(r: Recipe, p: Plan, port: int, models_root: str) -> list[str]
                # llama.cpp splits -c across slots, so ask for context x slots.
                "-c", str(p.context_tokens * slots), "--parallel", str(slots),
                "-ngl", "999", "--metrics", "--slots"]
+        if r.kv_cache_dtype not in (None, "auto"):
+            dtype = {"fp8": "f8_e4m3", "bf16": "bf16", "fp16": "f16"}.get(r.kv_cache_dtype)
+            if dtype is None:
+                raise ValueError("unsupported llama.cpp KV cache dtype")
+            cmd += ["--cache-type-k", dtype, "--cache-type-v", dtype]
+        if shared:
+            cmd[0] = "/opt/llama/bin/llama-server"
     elif r.engine == "atlas":
         # `spark` is the image's own binary. Atlas counts everything (weights, buffers, KV, reserves) against
         # --gpu-memory-utilization and sizes its KV cache to what is left, so the cap is the number to set.
@@ -247,8 +280,6 @@ def engine_command(r: Recipe, p: Plan, port: int, models_root: str) -> list[str]
         elif r.draft_method == "mtp":
             cmd += ["--speculative"]  # the model's own MTP heads
     elif r.engine == "trtllm":
-        # Speculative decoding and KV dtype need an extra_llm_api_options YAML, so they go in as extra arguments
-        # (`--extra_llm_api_options /path.yaml`, with the file's folder mounted by docker.volumes); a draft is ignored here.
         slots = max(1, int(p.concurrency))
         # The image's entrypoint script sets LD_LIBRARY_PATH (TensorRT, NIXL); the runner replaces the entrypoint with the
         # command's first word, so run it through that script or `import tensorrt` fails. trtllm-serve has no served-name
@@ -256,15 +287,26 @@ def engine_command(r: Recipe, p: Plan, port: int, models_root: str) -> list[str]
         cmd = ["/opt/nvidia/nvidia_entrypoint.sh", "trtllm-serve", path, "--host", "0.0.0.0", "--port", str(port),
                "--max_seq_len", str(p.context_tokens), "--max_batch_size", str(slots),
                "--max_num_tokens", str(min(32768, p.context_tokens))]
-        util = r.gpu_memory_utilization or p.gpu_fraction
-        if util:  # a share of what is free after the weights load, not of all memory (unlike vLLM)
+        util = r.gpu_memory_utilization if r.kv_cache_dtype not in (None, "auto") else r.gpu_memory_utilization or p.gpu_fraction
+        if util:  # TensorRT applies this to memory remaining after weights; explicit KV uses a token cap.
             cmd += ["--kv_cache_free_gpu_memory_fraction", str(util)]
+        if shared:
+            cmd = ["/opt/engines/tensorrt/launch-server", *cmd[2:]]
+            if util:
+                cmd[cmd.index("--kv_cache_free_gpu_memory_fraction")] = "--free_gpu_memory_fraction"
+        if r.draft_method == "mtp" or r.kv_cache_dtype not in (None, "auto"):
+            from .engine_mtp import trt_args
+            cmd += trt_args(r)
     elif r.engine == "tensorfold":
         cmd = ["tensorfold", "serve", path, "--host", "0.0.0.0", "--port", str(port),
                "--name", r.name, "--context", str(p.context_tokens),
                "--parallel", str(max(1, int(p.concurrency)))]
         if draft:
             cmd += ["--drafter", draft]
+        if shared:
+            cmd[0] = "tensorfold-native"
+            cmd[cmd.index("--parallel")] = "--max-inflight"
+            cmd += ["--backend", "cuda", "--no-update-check"]
     else:
         raise ValueError(f"unknown engine {r.engine}")
     return cmd + extra_tokens(r.extra_args)
@@ -369,6 +411,25 @@ class DockerRunner:
                 raise
             return {}
 
+    def worker_status(self) -> list[dict]:
+        """Local TP participation, separate from serving endpoints and lifecycle control."""
+        try:
+            return [
+                {
+                    "recipe_id": c.labels["dgxkit.worker"],
+                    "state": c.status,
+                    "id": c.id,
+                    "role": "worker",
+                }
+                for c in self.docker.containers.list(
+                    all=True, filters={"label": "dgxkit.worker"}
+                )
+                if c.status == "running" and c.labels.get("dgxkit.worker")
+            ]
+        except Exception:
+            self._client = None
+            return []
+
     def remote(self, host: str):
         """Docker on another Spark, over SSH (the key login is set up by the user)."""
         import docker
@@ -397,6 +458,7 @@ class DockerRunner:
         heads = self._ours(r.name)
         if any(c.status in active for c in heads):
             raise ValueError(f"{r.name} is already active; stop it first")
+        shared = shared_runtime.uses_shared_runtime(r.image)
         targets = []
         for rank, w in enumerate(cluster.workers(r), 1):
             host = w["host"]
@@ -409,6 +471,10 @@ class DockerRunner:
             if any(c.status in active for c in previous):
                 raise ValueError(f"{host}: {worker_name} is still active; stop it first")
             targets.append((rank, client, node_ip, worker_name, previous))
+        if shared:
+            shared_runtime.prepare_cache(r.engine)
+            for worker in cluster.workers(r):
+                shared_runtime.prepare_cache(r.engine, worker["host"])
         started = []
         try:  # workers first, so a node that can't start stops the whole thing before the head waits for it
             for rank, client, node_ip, worker_name, previous in targets:
@@ -422,12 +488,17 @@ class DockerRunner:
                     if rdma_dev:
                         node_cmd += ["--rdma-dev", str(rdma_dev)]
                     node_cmd += extra_tokens(r.extra_args)  # scheduling flags must match the head on every rank
+                    cache = shared_runtime.cache_options(r.engine) if shared else {
+                        "volumes": {"/home/q/.cache/gb10_tp": {"bind": "/root/.cache/gb10_tp", "mode": "rw"}},
+                    }
+                    if shared:
+                        cache["working_dir"] = "/opt/velogb10"
                     node = client.containers.run(
                         r.image, node_cmd[1:], entrypoint=[node_cmd[0]], name=worker_name, detach=True,
                         labels={"dgxkit.worker": r.name, "dgxkit.engine": "velogb10-node"},
                         network_mode="host", ipc_mode="host", ulimits=[Ulimit(name="memlock", soft=-1, hard=-1)],
                         device_requests=[DeviceRequest(count=-1, capabilities=[["gpu"]])],
-                        volumes={"/home/q/.cache/gb10_tp": {"bind": "/root/.cache/gb10_tp", "mode": "rw"}},
+                        **cache,
                         devices=RDMA_DEVICES,
                     )
                     started.append(node)

@@ -10,11 +10,13 @@ import { HW_DEFAULTS } from './tiles/hardwareTiles'
 import { useLayout, type Layout } from './tiles/layout'
 import { MODEL_DEFAULTS, type Slo } from './tiles/modelTiles'
 import { PANEL_DEFAULTS } from './tiles/panelTiles'
-import { usePoll } from './usePoll'
+import { clearPollCache, usePoll } from './usePoll'
 import { useStream } from './useStream'
 import { Home } from './views/Home'
 import { Settings } from './views/Settings'
 import { LibraryPage } from './views/Library'
+import { RecipesPage } from './views/Recipes'
+import { LaunchPicker } from './views/LaunchPicker'
 import { CostModal } from './views/CostModal'
 
 type Me = { auth_required: boolean; signed_in: boolean; readonly?: boolean; version?: string }
@@ -33,12 +35,14 @@ export default function App() {
   }, [])
   if (!me) return null
   if (!me.signed_in) return <Login onDone={check} version={me.version} />
-  return <Dashboard version={me.version} readonly={!!me.readonly} canSignOut={me.auth_required} onSignOut={() => api('/api/logout', { method: 'POST' }).then(check)} />
+  return <Dashboard version={me.version} readonly={!!me.readonly} canSignOut={me.auth_required} onSignOut={() => api('/api/logout', { method: 'POST' }).then(() => { clearPollCache(); check() })} />
 }
 
 function Dashboard({ readonly, canSignOut, onSignOut, version }: { readonly: boolean; canSignOut: boolean; onSignOut: () => void; version?: string }) {
   const { latest, history, connected } = useStream()
   const route = useRoute()
+  usePoll('/api/catalog', 10000)
+  usePoll('/api/organization/models', 10000)
   const fleet = useFleet(latest)
   const { layout, update } = useLayout(DEFAULTS)
   const gateway = usePoll<Gateway>('/api/gateway', 10000)
@@ -67,6 +71,7 @@ function Dashboard({ readonly, canSignOut, onSignOut, version }: { readonly: boo
         <span className="grow" />
         {route.page !== 'home' && <a className="navlink" href="#/">Back to dashboard</a>}
         <button className="navlink" onClick={() => setCost(true)} title="What the tokens served so far would cost at Claude or OpenAI prices">$$$</button>
+        <a className={`navlink ${route.page === 'recipes' ? 'on' : ''}`} href={href({ page: 'recipes' })}>Recipes</a>
         <a className={`navlink ${route.page === 'library' ? 'on' : ''}`} href={href({ page: 'library' })}>Models on disk</a>
         <a className={`navlink ${route.page === 'settings' ? 'on' : ''}`} href={href({ page: 'settings' })}>Settings</a>
         {readonly && <span className="pill warn" title="DGX-kit won't start, stop, pull or download anything on this box">Read-only</span>}
@@ -75,9 +80,11 @@ function Dashboard({ readonly, canSignOut, onSignOut, version }: { readonly: boo
         {canSignOut && <button className="ghost" onClick={onSignOut}>Sign out</button>}
       </header>
       <Toasts />
+      <LaunchPicker readonly={readonly} onChanged={fleet.reload} />
       <CostModal open={cost} onClose={() => setCost(false)} latest={latest} />
       <main>
         {route.page === 'settings' ? <Settings canChangePassword={canSignOut} tab={route.arg} />
+          : route.page === 'recipes' ? <RecipesPage readonly={readonly} arg={route.arg} />
           : route.page === 'library' ? <LibraryPage />
           : !latest || !layout ? <p className="muted">Waiting for the first reading…</p>
           : <Home view={view} setView={setView} latest={latest} history={history} entries={fleet.entries} orphans={fleet.orphans} alerts={alerts} loaded={fleet.loaded}
@@ -122,7 +129,7 @@ function Health({ alerts, entries }: { alerts: Alert[]; entries: Entry[] }) {
 
 /** Map or list is a per-browser choice: each screen keeps its own. */
 function useView(): ['map' | 'list', (v: 'map' | 'list') => void] {
-  const read = () => { try { return localStorage.getItem('dgxkit.view') === 'list' ? 'list' : 'map' } catch { return 'map' } }
+  const read = () => { try { return localStorage.getItem('dgxkit.catalog-view') === 'map' ? 'map' : 'list' } catch { return 'list' } }
   const [view, set] = useState<'map' | 'list'>(read)
-  return [view, (v) => { set(v); try { localStorage.setItem('dgxkit.view', v) } catch { /* private window */ } }]
+  return [view, (v) => { set(v); try { localStorage.setItem('dgxkit.catalog-view', v) } catch { /* private window */ } }]
 }

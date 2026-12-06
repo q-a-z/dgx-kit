@@ -15,23 +15,25 @@ from pathlib import Path
 
 import yaml
 
+from .shared_runtime import IMAGE as SHARED_IMAGE, ENGINES as SHARED_ENGINES
+
 BUILD_DIR = Path(__file__).resolve().parent.parent / "images"
 
 # Pinned upstream tags, all with arm64 builds (checked on the registries 2026-09-29; vllm-openai v0.29.0 too).
 # Whether each runs on the GB10 as-is is part of the M1 test on a Spark.
 DEFAULTS = {
-    "vllm": os.environ.get("DGXKIT_IMAGE_VLLM", "vllm/vllm-openai:v0.30.0"),
-    "sglang": os.environ.get("DGXKIT_IMAGE_SGLANG", "lmsysorg/sglang:v0.5.20-cu130"),
-    "llamacpp": os.environ.get("DGXKIT_IMAGE_LLAMACPP", "ghcr.io/ggml-org/llama.cpp:server-cuda13"),  # CUDA 13 build, which has kernels for the GB10 (12.1); arm64 is published
+    "vllm": os.environ.get("DGXKIT_IMAGE_VLLM", SHARED_IMAGE),
+    "sglang": os.environ.get("DGXKIT_IMAGE_SGLANG", SHARED_IMAGE),
+    "llamacpp": os.environ.get("DGXKIT_IMAGE_LLAMACPP", SHARED_IMAGE),  # CUDA 13 build, which has kernels for the GB10 (12.1); arm64 is published
     # Atlas (Avarok, AGPL-3.0): a Rust and CUDA engine for the GB10 whose binary is `spark`. Not run by anything here until asked for.
     "atlas": os.environ.get("DGXKIT_IMAGE_ATLAS", "avarok/atlas-gb10:latest"),
     # NVIDIA's TensorRT-LLM release container (arm64, with Blackwell kernels); serves with `trtllm-serve`.
-    "trtllm": os.environ.get("DGXKIT_IMAGE_TRTLLM", "nvcr.io/nvidia/tensorrt-llm/release:1.2.1"),
+    "trtllm": os.environ.get("DGXKIT_IMAGE_TRTLLM", SHARED_IMAGE),
     # Flare's runtime image contains only the native Rust server. A prepared package is required.
-    "flare": os.environ.get("DGXKIT_IMAGE_FLARE", "dgx-kit/flare:latest"),
-    "velogb10": os.environ.get("DGXKIT_IMAGE_VELOGB10", "dgx-kit/velogb10:0.8.1"),
+    "flare": os.environ.get("DGXKIT_IMAGE_FLARE", SHARED_IMAGE),
+    "velogb10": os.environ.get("DGXKIT_IMAGE_VELOGB10", SHARED_IMAGE),
     # TensorFold publishes one signed image tag per stable release, for amd64 and arm64 (docs/evaluating.md).
-    "tensorfold": os.environ.get("DGXKIT_IMAGE_TENSORFOLD", "ghcr.io/ashhart/tensorfold:v1.3.7"),
+    "tensorfold": os.environ.get("DGXKIT_IMAGE_TENSORFOLD", SHARED_IMAGE),
     "litellm": os.environ.get("DGXKIT_IMAGE_LITELLM", "ghcr.io/berriai/litellm:main-stable"),
 }
 CATALOG = DEFAULTS  # kept for callers that only need the default names
@@ -157,6 +159,8 @@ class ImageManager:
         if engine in self.overrides:
             return self.overrides[engine], "chosen"
         default = self.defaults[engine]
+        if default == SHARED_IMAGE:
+            return default, "default"
         if self.is_ready(default):
             return default, "default"
         found = self.found(engine)
@@ -175,6 +179,7 @@ class ImageManager:
         """Drop cached Docker reads after a pull, build or tag change."""
         self.__dict__.pop("_found", None)
         self.__dict__.pop("_tag_cache", None)
+        self.__dict__.pop("_image_refs", None)
 
     def found_now(self, engine: str) -> str | None:
         """The best image of this engine someone already pulled or built:
@@ -219,7 +224,7 @@ class ImageManager:
 
     def is_ready(self, image: str) -> bool:
         try:
-            if image in self._tags():
+            if image in self._tags() or image in getattr(self, "_image_refs", set()):
                 return True
             self.docker.images.get(image)  # an id or digest the tag list doesn't show
             return True
@@ -232,9 +237,18 @@ class ImageManager:
         cached = getattr(self, "_tag_cache", None)
         if cached and now - cached[0] < 30:
             return cached[1]
-        imgs = self.docker.images.list()
-        tags = [t for i in imgs for t in (i.tags or [])]
-        self._created = {t: i.attrs.get("Created", "") for i in imgs for t in (i.tags or [])}
+        bulk = getattr(getattr(self.docker, "api", None), "images", None)
+        if callable(bulk):
+            from datetime import datetime, timezone
+            imgs = bulk()
+            tags = [t for i in imgs for t in (i.get("RepoTags") or []) if t != "<none>:<none>"]
+            self._created = {t: datetime.fromtimestamp(i.get("Created") or 0, timezone.utc).isoformat()
+                             for i in imgs for t in (i.get("RepoTags") or [])}
+            self._image_refs = {ref for i in imgs for ref in [i.get("Id"), *(i.get("RepoTags") or []), *(i.get("RepoDigests") or [])] if ref}
+        else:
+            imgs = self.docker.images.list()
+            tags = [t for i in imgs for t in (i.tags or [])]
+            self._created = {t: i.attrs.get("Created", "") for i in imgs for t in (i.tags or [])}
         self._tag_cache = (now, tags)
         return tags
 
@@ -261,7 +275,7 @@ class ImageManager:
 
     def choices(self, engine: str) -> list[str]:
         """Images a model on this engine can run: the engine's current one, its default, its local builds."""
-        seen = [self.image_for(engine), self.defaults[engine]] + [d["tag"] for d in BUILDS.values() if d["engine"] == engine]
+        seen = [self.image_for(engine), self.defaults[engine]] + ([SHARED_IMAGE] if engine in SHARED_ENGINES else []) + [d["tag"] for d in BUILDS.values() if d["engine"] == engine]
         return list(dict.fromkeys(seen))
 
     def busy(self, engine: str) -> bool:
@@ -272,7 +286,8 @@ class ImageManager:
 
     def pull(self, engine: str) -> None:
         """Blocking pull of the engine's current image."""
-        repo, _, tag = self.image_for(engine).rpartition(":")
+        from docker.utils import parse_repository_tag
+        repo, tag = parse_repository_tag(self.image_for(engine))
         self.docker.images.pull(repo, tag=tag or "latest")
         self.forget()
 
@@ -326,7 +341,8 @@ class ImageManager:
             self.forget()
 
     def _pull_job(self, job: Job) -> None:
-        repo, _, tag = job.image.rpartition(":")
+        from docker.utils import parse_repository_tag
+        repo, tag = parse_repository_tag(job.image)
         layers: dict[str, str] = {}
         sizes: dict[str, tuple[int, int]] = {}  # layer -> (bytes downloaded, bytes in all)
         for ev in self.docker.api.pull(repo, tag=tag or "latest", stream=True, decode=True):

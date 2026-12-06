@@ -152,3 +152,30 @@ def test_recipe_can_ask_for_security_opt(tmp_path, monkeypatch):
     r = Recipe(name="n", repo="x", engine="vllm", docker={"security_opt": ["seccomp=unconfined"]})
     assert docker_options(r, "/m")["security_opt"] == ["seccomp=unconfined"]
     assert "security_opt" not in docker_options(Recipe(name="n", repo="x", engine="vllm"), "/m")
+
+
+def test_worker_status_is_read_only_and_separate_from_servers():
+    server = FakeContainer({LABEL: "one", "dgxkit.port": "8100"})
+    worker = FakeContainer({"dgxkit.worker": "one"})
+    stopped = FakeContainer({"dgxkit.worker": "two"}, status="exited")
+    other = FakeContainer({"other": "one"})
+    runner = DockerRunner(FakeDocker([server, worker, stopped, other]))
+    assert runner.worker_status() == [
+        {"recipe_id": "one", "state": "running", "id": "abc123", "role": "worker"}
+    ]
+    assert list(runner.status()) == ["one"]
+    assert runner.ports_in_use() == {8100}
+    assert not any(c.stopped or c.removed for c in (server, worker, stopped, other))
+
+
+def test_embedded_mtp_is_not_silently_ignored():
+    r = Recipe('model', 'org/model', draft_method='mtp', num_speculative_tokens=7)
+    cmd = engine_command(r, P, 8100, '/models')
+    spec = json.loads(cmd[cmd.index('--speculative-config') + 1])
+    assert spec == {'method': 'mtp', 'num_speculative_tokens': 7}
+
+
+def test_sglang_dflash2_uses_the_runtime_algorithm_name():
+    r = Recipe('model', 'org/model', engine='sglang', draft_method='dflash2', draft_path='/draft')
+    cmd = engine_command(r, P, 8100, '/models')
+    assert cmd[cmd.index('--speculative-algorithm') + 1] == 'DFLASH'
